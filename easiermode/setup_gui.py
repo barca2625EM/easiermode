@@ -297,6 +297,7 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
     canvas.bind('<Configure>', fit)
     inner.bind('<Configure>', lambda e: canvas.after_idle(fit))
     page._scroll_canvas = canvas
+    page._scroll_fit = fit
     if not getattr(root, '_page_wheel', False):
         root._page_wheel = True
 
@@ -322,6 +323,18 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
     body = tk.Frame(inner, bg=bg)
     body.pack(fill='both', expand=True, padx=padx, pady=pady)
     return body
+
+
+def refit(widget):
+    """Tell the scrolling page that holds widget that its content changed height (a card grew, shrank or folded):
+    the page's own size does not change then, so it would not notice by itself."""
+    w = widget
+    while w is not None:
+        f = getattr(w, '_scroll_fit', None)
+        if f:
+            w.after_idle(f)
+            return
+        w = getattr(w, 'master', None)
 
 
 def text_box(tk, ttk, parent, height, font):

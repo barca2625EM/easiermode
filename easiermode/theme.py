@@ -106,6 +106,12 @@ def fold(tk, frame, top, inner, inner_pack, expand, fam, title, fg=TEXT, bg=CARD
             top.pack_configure(pady=(12, 4))
             arrow.config(text='▾')
         st['open'] = not st['open']
+        w = frame                                       # a scrolling page: its scroll range follows the fold
+        while w is not None:
+            if getattr(w, '_scroll_fit', None):
+                w.after_idle(w._scroll_fit)
+                break
+            w = getattr(w, 'master', None)
     for w in (arrow, lab):
         w.bind('<Button-1>', toggle)
     return toggle

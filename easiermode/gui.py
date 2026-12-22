@@ -560,7 +560,10 @@ def main(work=None):
                     cv.create_text(bx, y, text={'done': 'done', 'not started': 'waiting', 'skipped': 'skipped'}.get(
                         state, state), font=(FAM, 11), fill=theme.OK if state == 'done' else GRAY, anchor='w')
                 cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=max(120, w - bx - 300))
-            cv.configure(height=y + 30)
+            if int(cv.cget('height')) != y + 30:
+                cv.configure(height=y + 30)
+                from .setup_gui import refit
+                refit(cv)                                   # the page scrolls further when the list grows
         cv.bind('<Configure>', draw)
 
         def refresh():
@@ -706,9 +709,9 @@ def main(work=None):
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
     feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
-    (proj_refresh, proj_follow, pclock_start, pclock_feed,
-     pclock_stop) = progress_panel(pbody)                       # ring + stages, above the commands
     bh, cc = card(pbody, 'Commands', expand=True)
+    (proj_refresh, proj_follow, pclock_start, pclock_feed,
+     pclock_stop) = progress_panel(pbody)                       # ring + stages, below the commands
     btn = ttk.Frame(bh)
     btn.pack(side='right')
     rrow = ttk.Frame(cc)
@@ -904,9 +907,9 @@ def main(work=None):
     ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
     ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
-    (post_refresh, post_follow, qclock_start, qclock_feed,
-     qclock_stop) = progress_panel(qbody)                       # ring + stages, above the run card
     qh, cr = card(qbody, 'Run', expand=True)
+    (post_refresh, post_follow, qclock_start, qclock_feed,
+     qclock_stop) = progress_panel(qbody)                       # ring + stages, below the run card
     which = ttk.Frame(cr)
     which.pack(fill='x', pady=(0, 4))
     ttk.Label(which, text='Tilt series:  ').pack(side='left')
