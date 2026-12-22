@@ -312,7 +312,7 @@ def parse_status(text):
                 break
             m = STAGE_RE.match(line)
             if m:
-                pct = re.findall(r'\((\d+)%\)', m.group(3))
+                pct = re.findall(r'\(\s*(\d+)%\)', m.group(3))
                 pc = int(pct[0]) if pct else (100 if m.group(2) == 'done' else 0 if m.group(2) == 'not started'
                                               else None)
                 rows.append((m.group(1).strip(), m.group(2), m.group(3).strip(), pc))
@@ -325,9 +325,9 @@ def overall(rows):
     return round(sum(use) / float(len(use))) if use else None
 
 
-def output_rows(work):
-    """Stages after the tomograms (status does not list them): one row per denoised_*/ and segmented*/ folder,
-    files there against the number of tomograms. One listing per folder."""
+def output_rows(work, skip=()):
+    """Other denoised_*/ and segmented*/ folders (status lists only the ones the project's settings write;
+    their names are in skip): one row per folder, files there against the number of tomograms."""
     rec = os.path.join(work, 'warp_tiltseries', 'reconstruction')
     try:
         n = len([f for f in os.listdir(rec) if f.endswith('.mrc')])
@@ -336,7 +336,8 @@ def output_rows(work):
         return []
     rows = []
     for d in names:
-        if not (d.startswith('denoised') or d.startswith('segmented')) or not os.path.isdir(os.path.join(work, d)):
+        if (not (d.startswith('denoised') or d.startswith('segmented')) or d in skip
+                or not os.path.isdir(os.path.join(work, d))):
             continue
         k = len([f for f in os.listdir(os.path.join(work, d)) if f.endswith('.mrc')])
         label = ('denoise -> %s/' if d.startswith('denoised') else 'segment -> %s/') % d
@@ -531,7 +532,8 @@ def main(work=None):
             note.set('reading ...')
 
             def job():
-                rows = parse_status(run_status(work)) + output_rows(work)
+                rows = parse_status(run_status(work))
+                rows += output_rows(work, set(re.findall(r'-> (\S+?)/', ' '.join(r[2] for r in rows))))
                 root.after(0, show, rows)
             threading.Thread(target=job, daemon=True).start()
 
@@ -645,7 +647,7 @@ def main(work=None):
     rb.pack(side='left', padx=8)
     pclock_start, pclock_feed, pclock_stop = clock_line(cc)
     out = dark_text(cc, 5)
-    proj_refresh, proj_follow = progress_panel(pbody, height=6)    # the project progress, at the bottom
+    proj_refresh, proj_follow = progress_panel(pbody, height=12)    # the project progress, at the bottom
 
     def show_commands():
         v = values()
@@ -839,7 +841,7 @@ def main(work=None):
     qb.pack(side='right')
     qclock_start, qclock_feed, qclock_stop = clock_line(cr)
     pout = dark_text(cr, 5)
-    post_refresh, post_follow = progress_panel(qbody)    # progress at the bottom of the tab
+    post_refresh, post_follow = progress_panel(qbody, height=12)    # progress at the bottom of the tab
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 
     def pvals():

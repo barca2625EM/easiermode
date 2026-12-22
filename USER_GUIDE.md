@@ -3,8 +3,13 @@
 **Short version: `QUICKSTART.md` (one page: install, setup, run).** Enough when your lab already installed
 easiermode with its tools, and for most runs. This guide has every detail.
 
-**Beginners: the easiest way to install is one command** (your env + the tools + connecting them; section
-3-easy below). Use it unless you have a reason not to.
+**Install (the normal way, everyone):**
+```bash
+git clone https://github.com/barca2625EM/easiermode.git <easiermode>
+bash <easiermode>/scripts/easy_install.sh --apply
+```
+or, with buttons instead of the second line: `bash <easiermode>/scripts/setup_gui.sh`, then "Install everything
+(automatic)". Details: section 3-easy. The rest of section 3 is the same, one step at a time.
 
 One guide, three ways to use it:
 

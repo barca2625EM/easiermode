@@ -16,38 +16,29 @@ Details and all options: `USER_GUIDE.md`.
 
 Below, `<easiermode>` is the absolute path of the easiermode folder. Replace every `<...>` with real paths.
 
-## 1. Install (once per person)
-**Easiest (beginners): one command does steps 1 and 2** (env + tools + connecting them). After the `git clone`
-line below:
-```bash
-bash <easiermode>/scripts/easy_install.sh            # checks, changes nothing
-bash <easiermode>/scripts/easy_install.sh --apply    # does it; add --tools <folder> to use your lab's tools
-```
-With a desktop, the same with one button: `bash <easiermode>/scripts/setup_gui.sh`, then "Install everything
-(automatic)". The same window updates single tools later (Update / Install per tool).
-Then go to step 3. The rest of steps 1 and 2 is the same, one command at a time.
-
-Using your lab's easiermode folder: skip the `git clone` line. Otherwise get easiermode first, into a folder with
-about 40 GB free (the tools go inside it later):
+## 1. Install (once)
+Get easiermode (skip this line if your lab already has an easiermode folder: use that one):
 ```bash
 git clone https://github.com/barca2625EM/easiermode.git <easiermode>
 ```
-Your own conda env for easiermode (about 3 min, 1 GB; on the HPC the login node is fine):
+Install everything: your conda env, the tools and connecting them (30-60 min; about 3 min when the tools are
+already in `<easiermode>/tools`):
 ```bash
-conda env create -f <easiermode>/environment.yml -y
-conda activate easiermode
-pip install -e <easiermode>
-easiermode --version
+bash <easiermode>/scripts/easy_install.sh --apply
 ```
-Expect: `easiermode 0.1.0` (or newer) and `easiermode folder : <easiermode>`.
+Or with buttons (a desktop, or an Open OnDemand desktop on an HPC): `bash <easiermode>/scripts/setup_gui.sh`,
+then "Install everything (automatic)".
+Expect at the end: `Done. easiermode is installed and connected to its tools.` Then go to step 3.
+Without `--apply` it only shows the plan. After an error fix the cause and run the same line again (done steps
+are skipped). Tools somewhere else (your lab's): add `--tools <tools folder>`.
 
 Update later (your own clone; a lab's shared folder is updated by the person who installed it):
-`git -C <easiermode> pull`. Your tools and settings stay; no reinstall.
+`git -C <easiermode> pull`. Your tools and settings stay; no reinstall. Single tools: Tools tab of
+`easiermode gui` (Update / Install per tool).
 
-The tools (WarpTools, easymode, AreTomo3, MissAlignment): already in `<easiermode>/tools` when your lab installed
-them; nothing to do. Nobody installed them yet: `USER_GUIDE.md` 3c (about 35 GB, 30-60 min; no GPU needed to install).
+The same steps one at a time (env, tools, setup): `USER_GUIDE.md` section 3.
 
-## 2. Setup (once per person; may be skipped: the first run does it)
+## 2. Setup (only after installing by hand; step 1 above already does it)
 ```bash
 easiermode setup --apply
 ```

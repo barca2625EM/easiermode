@@ -133,6 +133,63 @@ def best_tomograms(work, n=5):
     return good[:n], len(rows)
 
 
+def missalignment_stage(cfg, work):
+    """Stage row for MissAlignment (between steps 5 and 6): finished iterations of <work>/missalignment/
+    and the tilt series done in the running one. One listing per iteration folder."""
+    from .missalign import MA_DIR, ma_settings, ts_names
+    try:
+        m = ma_settings(cfg)
+    except Exception as e:
+        return ('MissAlignment', 'unknown', 'settings: %s' % e)
+    if m['mode'] == 'off':
+        return ('MissAlignment', 'skipped', 'off (missalignment.mode)')
+    names = ts_names(work)
+    madir = os.path.join(work, MA_DIR)
+    if not names or not os.path.isdir(madir):
+        return ('MissAlignment', 'not started', '%s, %d iterations -> %s/' % (m['mode'], m['n_iter'], MA_DIR))
+    done, in_next = 0, 0
+    for n in range(1, m['n_iter'] + 1):
+        have = set(x[:-4] for x in (_ls(os.path.join(madir, 'iter%d' % n)) or []) if x.endswith('.xml'))
+        k = sum(1 for t in names if t in have)
+        if k < len(names):
+            in_next = k
+            break
+        done = n
+    frac = (done + (float(in_next) / len(names) if done < m['n_iter'] else 0)) / m['n_iter']
+    state = 'done' if done >= m['n_iter'] else 'partial' if done or in_next else 'not started'
+    detail = '%s: iterations %d/%d (%3.0f%%)' % (m['mode'], done, m['n_iter'], 100 * frac)
+    if done < m['n_iter'] and (done or in_next):
+        detail += ', iteration %d: TS %d/%d' % (done + 1, in_next, len(names))
+    return ('MissAlignment', state, detail + ' -> %s/' % MA_DIR)
+
+
+def post_stages(cfg, work, n_expected=None):
+    """Stage rows for denoise and segment (easiermode post): files in their output folders against the
+    tomograms they will use (before any tomogram exists: n_expected, the tilt series). Skipped when off."""
+    from .post import _count, post_settings
+    try:
+        p = post_settings(cfg)
+    except Exception as e:
+        return [('denoise / segment', 'unknown', 'settings: %s' % e)]
+    n = _count(work, p['raw_dir'], p['patterns']) or n_expected or 0
+    rows = []
+    d, g = p['denoise'], p['segment']
+    if d['enabled']:
+        k = len([x for x in (_ls(os.path.join(work, d['output'])) or []) if x.endswith('.mrc')])
+        rows.append(('denoise (%s)' % d['method'], _state(k, n),
+                     'tomograms %s -> %s/' % (_progress(k, n), d['output'])))
+    else:
+        rows.append(('denoise', 'skipped', 'off (denoise.enabled)'))
+    if g['enabled']:
+        total = n * len(g['features'])
+        k = len([x for x in (_ls(os.path.join(work, g['output'])) or []) if x.endswith('.mrc')])
+        rows.append(('segment (%s)' % ', '.join(g['features']), _state(k, total),
+                     'files %s -> %s/' % (_progress(k, total), g['output'])))
+    else:
+        rows.append(('segment', 'skipped', 'off (segment.enabled)'))
+    return rows
+
+
 def run_status(cfg, tools=False, show=10):
     work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
     log = Log()
@@ -184,9 +241,12 @@ def run_status(cfg, tools=False, show=10):
     al = _ls(os.path.join(ts_dir, 'alignments')) or []
     stages.append(('5 alignments imported', _state(len(al), n_ts), 'TS ' + _progress(len(al), n_ts)))
 
+    stages.append(missalignment_stage(cfg, work))
+
     rec = _ls(os.path.join(ts_dir, 'reconstruction')) or []
     n_rec = sum(1 for n in rec if n.endswith('Apx.mrc'))
     stages.append(('8 reconstruction', _state(n_rec, n_ts), 'tomograms ' + _progress(n_rec, n_ts)))
+    stages.extend(post_stages(cfg, work, n_ts))
 
     from .recon import LOCK_NAME, read_lock
     lock = read_lock(work)

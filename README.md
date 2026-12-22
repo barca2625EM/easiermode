@@ -16,37 +16,40 @@ what went wrong and what to do. It is an independent helper; it is not part of e
 - Your raw data is only read, never changed or moved.
 - Stopped runs continue where they stopped; finished work is not redone.
 
-## Beginners: the easiest way to install (one command)
+## Install (once)
 
-New to conda and the terminal? This is the easiest way: one script makes your easiermode env, installs the
-tools into `tools/` inside the easiermode folder, and connects the two. You need `conda` (`conda --version`
-prints a version; if not: `USER_GUIDE.md` 3a), internet and about 40 GB. No GPU is needed to install (the
-machines that later run the tools need an NVIDIA GPU with driver 570 or newer).
+You need `conda` (`conda --version` prints a version; if not: `USER_GUIDE.md` 3a), internet and about 40 GB.
+Put easiermode where it may grow (on an HPC: your lab's storage, not a small home folder).
 
+**1. Get easiermode:**
 ```bash
-git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
-bash ~/easiermode/scripts/easy_install.sh
-bash ~/easiermode/scripts/easy_install.sh --apply
+git clone https://github.com/barca2625EM/easiermode.git <lab folder>/easiermode
 ```
 
-The second line only checks and shows the plan; the third does it (up to about 1 h, keep the terminal open).
-Prefer a window (a desktop, or an Open OnDemand interactive desktop on an HPC)? After the `git clone` line,
-`bash ~/easiermode/scripts/setup_gui.sh` opens the same install with buttons: a first-time user presses only
-"Install everything (automatic)" (it checks, asks once, then installs and connects everything; "Check" and
-"Install" do the same in two steps) and sees each step's progress; it needs only conda, nothing else installed
-yet. Its top card lists each tool with its installed version and the version easiermode was tested with, with an
-Update / Install button per tool (`scripts/install_tools.sh --root <tools> --only <tool>`; the old one is kept as
-`<its folder>.bak_<date>` and put back if the update fails; read-only for users of a lab's shared install). There you give the easiermode
-folder: a new folder gets easiermode cloned into it (and its tools), your lab's easiermode folder is used as it is.
-In the terminal the same is `--folder <folder>`.
-Your lab already has a tool install? Add `--tools <its tools folder>` to both lines: then it takes about 3
-minutes and installs nothing big. Steps already done are skipped, so after an error fix the cause and run the
-same line again. When it says `Done`, start with:
+**2. Install everything** (your conda env + the tools + connecting them; 30-60 min, keep the terminal open):
+```bash
+bash <lab folder>/easiermode/scripts/easy_install.sh --apply
+```
+**Or with buttons instead of step 2** (on a desktop, or an Open OnDemand desktop on an HPC):
+```bash
+bash <lab folder>/easiermode/scripts/setup_gui.sh
+```
+then press **"Install everything (automatic)"**.
 
+It ends with `Done. easiermode is installed and connected to its tools.` Then:
 ```bash
 conda activate easiermode
 easiermode gui
 ```
+
+- Without `--apply`, `easy_install.sh` only checks and shows the plan.
+- Steps already done are skipped: after an error, fix the cause and run the same line again.
+- Others in your lab use the same folder: they run step 2 too, which only makes their env and connects it
+  (about 3 min; the tools are already there).
+- Your lab keeps its tools somewhere else? Add `--tools <its tools folder>` to step 2.
+- No GPU is needed to install; the machines that run the tools need an NVIDIA GPU with driver 570 or newer.
+- Later: `git -C <lab folder>/easiermode pull` updates easiermode; the Tools tab of `easiermode gui` updates
+  single tools (Update / Install per tool; the old one is kept and put back if the update fails).
 
 ## Start here: let an AI assistant guide you (recommended)
 
@@ -54,7 +57,7 @@ easiermode is made to be used together with an AI assistant (an LLM such as Clau
 **read the guide first**, then it asks you what it needs and gives or runs the exact commands. You do not need
 to know the terminal well.
 
-**With Claude Code** (it runs the commands on your workstation): clone easiermode (Step 1 below), open Claude
+**With Claude Code** (it runs the commands on your workstation): clone easiermode (step 1 of [Install](#install-once)), open Claude
 Code in that folder and paste:
 
 > Read USER_GUIDE.md first and follow it. Then set up easiermode and run my first dataset. Ask me what you need.
@@ -68,7 +71,7 @@ are not allowed): upload `USER_GUIDE.md` (from this repository) and paste:
 Already set up and something went wrong? Give the assistant `docs/TROUBLESHOOTING.md` too, with the output of
 `easiermode status` and the last 30 lines of the newest log.
 
-**Using an AI agent (such as Claude Code)? Then, after the clone in Step 1, you do not need the rest of this page:** the agent reads the
+**Using an AI agent (such as Claude Code)? Then, after the clone in step 1 of [Install](#install-once), you do not need the rest of this page:** the agent reads the
 guide and does the steps below for you. The rest is for doing it by hand, and for looking things up.
 
 ## What you need
@@ -91,35 +94,10 @@ guide and does the steps below for you. The rest is for doing it by hand, and fo
 
 In the commands below, replace every `<...>` with a real path. `<easiermode>` is the folder you clone into.
 
-### Step 1. Get easiermode (once)
+### Steps 1-3. Install (once)
 
-Your lab already has an easiermode folder with its tools installed? Use that one and go to Step 2.
-
-```bash
-git clone https://github.com/barca2625EM/easiermode.git <easiermode>
-```
-
-### Step 2. Make your conda environment (once per person, about 3 min)
-
-```bash
-conda env create -f <easiermode>/environment.yml -y
-conda activate easiermode
-pip install -e <easiermode>
-easiermode --version
-```
-
-Expect `easiermode 0.1.0` (or newer) and the folder you cloned into.
-
-### Step 3. Install the tools (once per install, 30-60 min, about 35 GB)
-
-Skip this if your lab's easiermode folder already has a `tools/` folder. Otherwise, on a machine with a GPU:
-
-```bash
-bash <easiermode>/scripts/install_tools.sh            # shows the plan, installs nothing
-bash <easiermode>/scripts/install_tools.sh --apply    # installs WarpTools, easymode, AreTomo3, MissAlignment
-```
-
-The tools go into `<easiermode>/tools`. Details and other places: `USER_GUIDE.md` section 3c.
+See [Install](#install-once) above. The same steps one at a time (env, tools, setup) are in `USER_GUIDE.md`
+section 3.
 
 ### Step 4. Try it on two tilt series first (recommended, about 15 min)
 
