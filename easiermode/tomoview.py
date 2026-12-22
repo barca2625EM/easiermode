@@ -73,6 +73,30 @@ def short(label):
     return label[len('denoised_'):] if label.startswith('denoised_') else label
 
 
+SEG_RE = re.compile(r'^(?P<tomo>.+)__(?P<feature>[A-Za-z0-9_\-]+)\.mrc$')
+SEG_COLORS = ((255, 196, 0), (0, 200, 255), (255, 70, 160), (80, 230, 90), (190, 120, 255), (255, 120, 40))
+
+
+def segmentations(work):
+    """{tilt series: {name: file}} of the easymode segmentations in <work>/segmented*/ (files
+    <tomogram name>__<feature>.mrc). name is the feature, or 'feature (folder)' for a folder other than segmented/."""
+    out = {}
+    try:
+        names = sorted(os.listdir(work))
+    except OSError:
+        return out
+    for d in names:
+        if not d.startswith('segmented') or not os.path.isdir(os.path.join(work, d)):
+            continue
+        for f in _mrcs(os.path.join(work, d)):
+            m = SEG_RE.match(f)
+            if not m:
+                continue
+            name = m.group('feature') if d == 'segmented' else '%s (%s)' % (m.group('feature'), d)
+            out.setdefault(ts_name(m.group('tomo') + '.mrc'), {})[name] = os.path.join(work, d, f)
+    return out
+
+
 def other_versions(vers, ts, shown):
     """Short names of the other sources that have this tilt series (not `shown`)."""
     return [short(lab) for lab, d in vers.items() if lab != shown and ts in d]
@@ -266,6 +290,64 @@ def stack_image(vol, z, size, depth=5):
     im = Image.fromarray(vol[a:b].mean(axis=0).astype('uint8'))
     k = float(size) / max(vol.shape[1], vol.shape[2])
     return im.resize((max(1, int(vol.shape[2] * k)), max(1, int(vol.shape[1] * k))), Image.BILINEAR)
+
+
+def seg_stack(path, size, chunk=32):
+    """A segmentation as uint8 (z, y, x) probability 0-255, binned like stack() (longest side about `size`), y
+    flipped. Float files (0-1) and 0-255 / 0-127 integer files are all brought to 0-255."""
+    import numpy as np
+    import mrcfile
+    with mrcfile.mmap(path, permissive=True, mode='r') as m:
+        d = m.data
+        nz, ny, nx = d.shape
+        if d.dtype.kind in 'iu':                         # easymode integer formats: 0-255 (int8: 0-127)
+            scale = 127.0 if d.dtype.itemsize == 1 and d.dtype.kind == 'i' else 255.0
+        else:                                            # float: 0-1, or 0-255 written as float
+            scale = 1.0 if float(np.max(d[::4, ::4, ::4])) <= 1.5 else 255.0
+        b = max(1, -(-max(ny, nx) // max(1, int(size))))
+        h, w = ny // b, nx // b
+        out = np.empty((nz, h, w), np.uint8)
+        for z0 in range(0, nz, chunk):
+            a = d[z0:z0 + chunk, :h * b, :w * b].astype('float32')
+            if b > 1:
+                a = a.reshape(a.shape[0], h, b, w, b).mean(axis=(2, 4))
+            out[z0:z0 + chunk] = (np.clip(a / scale, 0, 1) * 255).astype(np.uint8)[:, ::-1]
+    return out
+
+
+def seg_image(vol, z, wh, zoom=1.0, u=0.5, v=0.5):
+    """PIL picture (mode L, 0-255) of slice z of a seg_stack(), resized to wh = (width, height) of the tomogram
+    picture it goes on; zoomed in like zoom_image() (the part 1/zoom around u, v)."""
+    from PIL import Image
+    nz = vol.shape[0]
+    im = Image.fromarray(vol[max(0, min(nz - 1, int(z)))])
+    if zoom > 1:
+        W, H = im.size
+        im = im.crop((int((u - 0.5 / zoom) * W), int((v - 0.5 / zoom) * H), int(round((u + 0.5 / zoom) * W)),
+                      int(round((v + 0.5 / zoom) * H))))
+    return im.resize(wh, Image.BILINEAR)
+
+
+def seg_xz(vol, wh, depth=5):
+    """PIL picture (mode L) of the XZ slice through the middle of Y of a seg_stack() (the most likely of `depth`
+    rows), z up, resized to wh = the size of the xz() picture it goes on."""
+    from PIL import Image
+    h = vol.shape[1]
+    a, b = max(0, h // 2 - depth // 2), min(h, h // 2 + depth // 2 + 1)
+    return Image.fromarray(vol[:, a:b, :].max(axis=1)[::-1]).resize(wh, Image.BILINEAR)
+
+
+def overlay(gray, layers, alpha=0.6, low=0.3):
+    """RGB picture: the gray tomogram picture with each segmentation layer [(seg picture L 0-255, (r, g, b))]
+    painted in its colour. Below `low` probability nothing is painted; at 1 the colour covers `alpha` of it."""
+    import numpy as np
+    from PIL import Image
+    out = np.repeat(np.asarray(gray.convert('L'), np.float32)[:, :, None], 3, axis=2)
+    for seg, rgb in layers:
+        p = np.asarray(seg, np.float32) / 255.0
+        a = (np.clip((p - low) / (1 - low), 0, 1) * alpha)[:, :, None]
+        out = out * (1 - a) + np.array(rgb, np.float32)[None, None, :] * a
+    return Image.fromarray(out.astype(np.uint8), 'RGB')
 
 
 def gif_frames(panels, z_from, z_to, step=2, size=400, labels=None, both_ways=False):

@@ -20,6 +20,7 @@ from . import tomoview as tv
 
 RECENT = os.path.join('~', '.easiermode', 'recent_projects.txt')
 CELL = 220          # thumbnail size (px)
+MAX_PANELS = 5      # versions side by side in the large view
 SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
 
 
@@ -72,7 +73,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     SMALL, BOLD = (FAM, 10), (FAM, 11, 'bold')
     GRAY, RED, GREEN = '#6B7A90', '#D64545', '#2E9E62'
     st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
-          'vers': {}, 'compare': ''}
+          'vers': {}, 'compare': [], 'segs': {}, 'overlay': set()}
 
     # -- card: project and what to show --
     _, c0 = card(body, 'Project')
@@ -179,6 +180,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         if svar.get() not in sbox['values']:
             svar.set(srcs[0][0] if srcs else '')
         st['metrics'] = tv.metrics(w)
+        st['segs'] = tv.segmentations(w)
         st['choice'] = tv.read_choice(w)
         vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
         if vvar.get() not in vbox['values']:
@@ -309,6 +311,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 set_keep(ts, False)
 
     # ---------------- large view ----------------
+    def rgb_photo(im):
+        """Tk picture of an RGB PIL image (PPM)."""
+        return tk.PhotoImage(data=b'P6 %d %d 255\n' % im.size + im.tobytes(), format='PPM')
+
     def gray_photo(im):
         """Tk picture of a grayscale PIL image (PGM: much faster than PNG)."""
         if im.mode != 'L':
@@ -316,12 +322,15 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         return tk.PhotoImage(data=b'P5 %d %d 255\n' % im.size + im.tobytes(), format='PPM')
 
     def cached_stack(path, size):
-        """tv.stack(), the last 4 kept in memory (about 80 MB each), so Previous/Next and Compare are quick."""
-        key = (path, size, os.path.getmtime(path))
+        """tv.stack(), the last 8 kept in memory (about 80 MB each), so Previous/Next and Compare are quick."""
+        return cached(path, size, tv.stack)
+
+    def cached(path, size, fn):
+        key = (path, size, os.path.getmtime(path), fn.__name__)
         cache = st.setdefault('stacks', {})
         if key not in cache:
-            vol = tv.stack(path, size)
-            while len(cache) >= 4:
+            vol = fn(path, size)
+            while len(cache) >= 8:
                 cache.pop(next(iter(cache)))
             cache[key] = vol
         return cache[key]
@@ -333,9 +342,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             return
         shown = svar.get()
         others = [lab for lab, d in st['vers'].items() if lab != shown and ts in d]
-        cmp_lab = st['compare'] if st['compare'] in others else ''
+        cmps = [lab for lab in st['compare'] if lab in others][:MAX_PANELS - 1]
+        segs = st['segs'].get(ts, {})
         top = tk.Toplevel(root)
-        top.title('%s  (%s%s)' % (ts, shown, ' vs ' + cmp_lab if cmp_lab else ''))
+        top.title('%s  (%s)' % (ts, ' vs '.join([shown] + cmps)))
         top.configure(bg='white')
         nz = tv.shape(path)[0]
         hdr = tk.Frame(top, bg='white')
@@ -346,37 +356,70 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
         ttk.Checkbutton(hdr, text='keep', variable=keep, command=lambda: set_keep(ts, keep.get())).pack(
             side='right')
-        cvar = tk.StringVar(value=cmp_lab or '(none)')
-        cbox = ttk.Combobox(hdr, textvariable=cvar, values=['(none)'] + others, state='readonly', width=28)
-        cbox.pack(side='right', padx=(6, 16))
-        tk.Label(hdr, text='Compare with', bg='white').pack(side='right')
-        if not others:
-            cbox.config(state='disabled')
 
-        def compare(*a):
-            st['compare'] = '' if cvar.get() == '(none)' else cvar.get()
+        def reopen():
             z = zvar.get()
             top.destroy()
             large(ts, z)
-        cbox.bind('<<ComboboxSelected>>', compare)
+        addable = [lab for lab in others if lab not in cmps]
+        avar = tk.StringVar(value='+ add a version to compare')
+        abox = ttk.Combobox(hdr, textvariable=avar, values=addable, state='readonly', width=30)
+        abox.pack(side='right', padx=(6, 16))
+        if not addable or len(cmps) >= MAX_PANELS - 1:
+            abox.config(state='disabled')
+            if others:
+                avar.set('(all versions shown)' if not addable else '(at most %d pictures)' % MAX_PANELS)
+            else:
+                avar.set('(no other version)')
 
-        panels = [(shown, path, nz)]
-        if cmp_lab:
-            p2 = st['vers'][cmp_lab][ts]
-            panels.append((cmp_lab, p2, tv.shape(p2)[0]))
+        def add(*a):
+            if avar.get() in addable:
+                st['compare'] = cmps + [avar.get()]
+                reopen()
+        abox.bind('<<ComboboxSelected>>', add)
+
+        def remove(lab):
+            st['compare'] = [c for c in cmps if c != lab]
+            reopen()
+
+        if segs:                                         # segmentation overlay: one tick per feature, own colour
+            srow = tk.Frame(top, bg='white')
+            srow.pack(fill='x', padx=10, pady=(0, 4))
+            tk.Label(srow, text='Segmentation on top:', bg='white').pack(side='left')
+            seg_on = {}
+            for i, name in enumerate(sorted(segs)):
+                rgb = tv.SEG_COLORS[i % len(tv.SEG_COLORS)]
+                tk.Label(srow, text='  ', bg='#%02x%02x%02x' % rgb).pack(side='left', padx=(12, 3))
+                seg_on[name] = (tk.BooleanVar(value=name in st['overlay']), rgb)
+                ttk.Checkbutton(srow, text=name, variable=seg_on[name][0],
+                                command=lambda: seg_toggled()).pack(side='left')
+            tk.Label(srow, text='(the easymode result, painted on every picture at the same Z)', font=SMALL,
+                     fg=GRAY, bg='white').pack(side='left', padx=12)
+        else:
+            seg_on = {}
+
+        panels = [(shown, path, nz)] + [(lab, st['vers'][lab][ts], tv.shape(st['vers'][lab][ts])[0]) for lab in cmps]
+        multi = len(panels) > 1
         main = tk.Frame(top, bg='white')
         main.pack(fill='both', padx=10)
         xy_labs, xz_labs = [], []
-        if cmp_lab:                                      # two columns: name, XY, XZ each; one Z slider below
+        if multi:                                        # one column per version: name, XY, XZ; one Z slider below
+            room = top.winfo_screenwidth() - 60
+            xy_size = int(max(240, min(540, room // len(panels) - 10, top.winfo_screenheight() - 580)))
             for i, (lab, _, _) in enumerate(panels):
-                tk.Label(main, text=lab, font=BOLD, bg='white').grid(row=0, column=i, sticky='w', padx=4)
+                h = tk.Frame(main, bg='white')
+                h.grid(row=0, column=i, sticky='w', padx=4)
+                tk.Label(h, text=lab, font=BOLD, bg='white').pack(side='left')
+                if i:
+                    x = tk.Label(h, text=' ✕ ', font=SMALL, fg=GRAY, bg='#EEF1F6', cursor='hand2')
+                    x.pack(side='left', padx=6)
+                    x.bind('<Button-1>', lambda e, lab=lab: remove(lab))
                 xy_labs.append(tk.Label(main, bg='black'))
                 xy_labs[-1].grid(row=1, column=i, padx=4, sticky='n')
                 xz_labs.append(tk.Label(main, bg='black'))
                 xz_labs[-1].grid(row=2, column=i, padx=4, pady=(4, 0), sticky='n')
             left = right = tk.Frame(top, bg='white')
             left.pack(fill='x', padx=10)
-            xy_size = 540
         else:                                            # XY (with Z) on the left, XZ and the buttons right
             left = tk.Frame(main, bg='white')
             left.pack(side='left', anchor='n')
@@ -396,12 +439,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
         tk.Label(zrow, textvariable=ztext, width=10, fg='#4C7DF0', bg='white').pack(side='left')
-        if not cmp_lab:
+        if not multi:
             tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
             xz_labs.append(tk.Label(right, bg='black'))
             xz_labs[-1].pack(anchor='w')
-        refs = {'job': None, 'vols': {}, 'lv': {}}
+        refs = {'job': None, 'vols': {}, 'lv': {}, 'segs': {}}
         view = {'zoom': 1.0, 'u': 0.5, 'v': 0.5}           # zoom and centre (0-1), the same for both pictures
 
         def draw():
@@ -419,7 +462,13 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 else:
                     vol = refs['vols'].get(i)
                     im = tv.stack_image(vol, zi, xy_size) if vol is not None else tv.xy(p, zi, size=xy_size)
-                refs['xy%d' % i] = gray_photo(im)
+                layers = []
+                for name, (on, rgb) in seg_on.items():
+                    sv = refs['segs'].get(name)
+                    if on.get() and sv is not None:
+                        layers.append((tv.seg_image(sv, tv.z_in(z, nz, sv.shape[0]), im.size, view['zoom'],
+                                                    view['u'], view['v']), rgb))
+                refs['xy%d' % i] = rgb_photo(tv.overlay(im, layers)) if layers else gray_photo(im)
                 xy_labs[i].config(image=refs['xy%d' % i])
             ztext.set('zoom %.1fx' % view['zoom'] if view['zoom'] > 1 else '')
 
@@ -463,6 +512,42 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             lab_.bind('<B1-Motion>', move)
             lab_.bind('<Double-Button-1>', reset_zoom)
 
+        def draw_xz():
+            """The XZ pictures, with the ticked segmentations painted on (through the same middle of Y)."""
+            for i in range(len(panels)):
+                im = refs.get('xzim%d' % i)
+                if im is None:
+                    continue
+                layers = [(tv.seg_xz(refs['segs'][n], im.size), rgb) for n, (on, rgb) in seg_on.items()
+                          if on.get() and n in refs['segs']]
+                refs['xz%d' % i] = rgb_photo(tv.overlay(im, layers)) if layers else gray_photo(im)
+                xz_labs[i].config(image=refs['xz%d' % i])
+
+        def seg_toggled():
+            st['overlay'] = {n for n, (on, _) in seg_on.items() if on.get()}
+            need = [n for n in st['overlay'] if n not in refs['segs']]
+            if need:
+                smooth.set('reading the segmentation (%s) ...' % ', '.join(need))
+
+                def read():
+                    for n in need:
+                        try:
+                            sv = cached(segs[n], xy_size, tv.seg_stack)
+                        except Exception as e:
+                            root.after(0, smooth.set, 'cannot read %s: %s' % (segs[n], e))
+                            continue
+                        root.after(0, seg_got, n, sv)
+                threading.Thread(target=read, daemon=True).start()
+            draw()
+            draw_xz()
+
+        def seg_got(n, sv):
+            if top.winfo_exists():
+                refs['segs'][n] = sv
+                smooth.set('')
+                draw()
+                draw_xz()
+
         def later():
             if len(refs['vols']) == len(panels):           # in memory: draw at once (under 10 ms)
                 if not refs['job']:
@@ -488,18 +573,20 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 if len(refs['vols']) == len(panels):
                     ztxt.set(ztxt.get())
                     smooth.set('')
-        smooth = tk.StringVar(value='reading the tomogram%s for smooth scrolling...' % ('s' if cmp_lab else ''))
+        smooth = tk.StringVar(value='reading the tomogram%s for smooth scrolling...' % ('s' if multi else ''))
         tk.Label(left, textvariable=smooth, font=SMALL, fg=GRAY, bg='white').pack(anchor='w')
+        if any(on.get() for on, _ in seg_on.values()):    # ticked in the last window: read it again
+            seg_toggled()
         threading.Thread(target=preload, daemon=True).start()
         for i, (lab, p, n) in enumerate(panels):         # XZ as wide as the XY picture (side by side) or 520 px
-            size = refs['xy%d' % i].width() if cmp_lab else 520
-            refs['xz%d' % i] = photo(tv.xz(p, size=size))
-            xz_labs[i].config(image=refs['xz%d' % i])
+            size = refs['xy%d' % i].width() if multi else 520
+            refs['xzim%d' % i] = tv.xz(p, size=size)
+        draw_xz()
         tk.Label(right, text='Z slider or Up / Down keys: scroll through the XY slices%s. Mouse wheel on the picture: '
                              'zoom in / out (up to 8x, full resolution); drag: move; double-click: whole picture. '
                              'Keys: Left / Right = previous / next tomogram, Esc = close.'
-                             % (' (both pictures, same height and zoom)' if cmp_lab else ''),
-                 font=SMALL, fg=GRAY, bg='white', wraplength=760 if cmp_lab else 500,
+                             % (' (all pictures, same height and zoom)' if multi else ''),
+                 font=SMALL, fg=GRAY, bg='white', wraplength=760 if multi else 500,
                  justify='left').pack(anchor='w', pady=(10, 0))
         bar = tk.Frame(right, bg='white')
         bar.pack(fill='x', pady=8)

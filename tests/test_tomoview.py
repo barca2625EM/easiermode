@@ -158,3 +158,37 @@ def test_zoom_image(tmp_path):
     assert (u, v) == (0.125, 0.875)
     im1, _, _ = tv.zoom_image(p, 6, 40, 1, 0.5, 0.5, lv)       # zoom 1 = the whole slice
     assert im1.size == (30, 40)
+
+
+def test_segmentations_seg_stack_and_overlay(tmp_path):
+    import numpy as np
+    import mrcfile
+    from PIL import Image
+    from easiermode import tomoview as tv
+    (tmp_path / 'segmented').mkdir()
+    (tmp_path / 'segmented_iso').mkdir()
+    seg = np.zeros((4, 8, 6), np.uint16)
+    seg[:, 2:4, :] = 254
+    for p in (tmp_path / 'segmented' / 'TS_1_10.00Apx__membrane.mrc',
+              tmp_path / 'segmented_iso' / 'TS_1_10.00Apx__actin.mrc'):
+        with mrcfile.new(str(p)) as m:
+            m.set_data(seg)
+    (tmp_path / 'segmented' / 'notes.mrc').write_bytes(b'')
+    got = tv.segmentations(str(tmp_path))
+    assert set(got) == {'TS_1'} and set(got['TS_1']) == {'membrane', 'actin (segmented_iso)'}
+    vol = tv.seg_stack(got['TS_1']['membrane'], 8)
+    assert vol.shape == (4, 8, 6) and vol.max() == 254 and vol[0, 8 - 3, 0] == 254   # y flipped
+    im = tv.seg_image(vol, 1, (12, 16))
+    assert im.size == (12, 16)
+    rgb = tv.overlay(Image.new('L', (12, 16), 100), [(im, (255, 0, 0))])
+    px = np.asarray(rgb)
+    assert rgb.mode == 'RGB' and px[0, 0].tolist() == [100, 100, 100] and px[16 - 6, 0, 0] > 180 and px[16 - 6, 0, 1] < 50
+
+
+def test_seg_xz_is_z_up():
+    import numpy as np
+    from easiermode import tomoview as tv
+    vol = np.zeros((4, 6, 5), np.uint8)
+    vol[3, 3, :] = 255                                   # top slice, middle row
+    im = np.asarray(tv.seg_xz(vol, (10, 8)))
+    assert im.shape == (8, 10) and im[0].max() > 100 and im[-1].max() == 0

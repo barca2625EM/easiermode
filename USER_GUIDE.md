@@ -474,10 +474,13 @@ easiermode status --config $P
 Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
-of that tomogram. Click one for a large view; there "Compare with" shows a second version (for example the
-reconstruction next to a denoised one) side by side at the same Z; the mouse wheel zooms in (both pictures
-together, full resolution), drag moves, double-click shows all; "Save GIF..." writes a looping GIF
-through Z (both versions side by side when comparing) to `<work>/gifs/`, e.g. for a talk. Untick "keep" for the bad ones: they
+of that tomogram. Click one for a large view; there "+ add a version to compare" puts more versions (for
+example the reconstruction next to two denoising methods, up to 5 pictures) side by side at the same Z, and the
+small x next to a name takes it away again; when easymode segmented this tilt series (`<work>/segmented*/`),
+"Segmentation on top" paints each ticked feature in its own colour on every picture (XY at the slider's Z and
+XZ); the mouse wheel zooms in (all pictures together, full resolution), drag moves, double-click shows all;
+"Save GIF..." writes a looping GIF through Z (all versions side by side when comparing) to `<work>/gifs/`, e.g.
+for a talk. Untick "keep" for the bad ones: they
 are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. Need disk space? Its "Tidy up" card
 MOVES the files of excluded tilt series, or a whole `denoised_*/` version you compared and do not need, to
 `<work>/_excluded/` (it shows what and how many GB first; "Put everything back" undoes it). Delete `_excluded/`
