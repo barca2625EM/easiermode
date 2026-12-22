@@ -312,7 +312,7 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
                 return
             x = w
             while x is not None and x is not cur:                  # a box that scrolls by itself: leave it
-                if x is not c and x.winfo_class() in OWN_WHEEL:
+                if x is not c and x.winfo_class() in OWN_WHEEL and not getattr(x, '_wheel_scrolls_page', False):
                     return
                 x = getattr(x, 'master', None)
             if x is None:                                         # not on this tab (a dialog, another window)

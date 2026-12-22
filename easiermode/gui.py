@@ -497,6 +497,7 @@ def main(work=None):
                         command=lambda: follow(auto.get())).pack(side='right', padx=10)
         tk.Label(head, textvariable=note, font=(FAM, 10), fg=GRAY, bg=CARD).pack(side='right', padx=8)
         cv = tk.Canvas(inner, bg=CARD, highlightthickness=0, height=150)
+        cv._wheel_scrolls_page = True        # a drawing that does not scroll: the wheel scrolls the page
         cv.pack(fill='x')
         st = {'busy': False, 'follow': False, 'rows': None, 'clock': None, 'tick': None, 'clock_text': '',
               'msg': 'Give the working folder, then press Refresh.'}
