@@ -29,7 +29,8 @@ From nothing, in one line (a plan only, until you add `--apply`):
 curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash -s -- --apply
 ```
 
-(`--folder <folder>` instead of `~/easiermode`; `--gui` opens the Setup window instead of installing in the
+(it first shows the folders for easiermode, a new conda and the tools, lets you change them and asks before installing; `--yes` skips this;
+`--conda-dir <folder>`, `--tools-root <folder>`, `--folder <folder>` (instead of `~/easiermode`) set them up front; `--gui` opens the Setup window instead of installing in the
 terminal; `--repo-url <url>` clones another fork or the upstream project.) Or step by step:
 
 ```bash

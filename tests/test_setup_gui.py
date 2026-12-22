@@ -124,3 +124,11 @@ def test_no_conda_is_not_a_stop_in_the_gui_command(tmp_path):
     # the window no longer refuses to start without conda: easy_install.sh installs Miniforge by itself
     c = sg.command(str(tmp_path / 'x'), False, True, None)
     assert '--conda' not in c and '--apply' in c
+
+
+def test_miniforge_folder_is_passed_only_when_conda_is_missing(tmp_path):
+    mf = str(tmp_path / 'mf')
+    c = sg.command(str(tmp_path / 'x'), False, True, None, miniforge_dir=mf)
+    assert c[c.index('--miniforge-dir') + 1] == mf
+    c = sg.command(str(tmp_path / 'x'), False, True, '/c', miniforge_dir=mf)      # conda found: nothing is installed
+    assert '--miniforge-dir' not in c

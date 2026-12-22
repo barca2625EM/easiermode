@@ -217,7 +217,7 @@ def machine(environ=None):
     return site, gpu or 'no GPU', note
 
 
-def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=None):
+def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=None, miniforge_dir=None):
     """argv of scripts/easy_install.sh for these settings (tools: a finished tool install to use instead)."""
     a = ['bash', os.path.join(REPO, 'scripts', 'easy_install.sh')]
     if apply:
@@ -229,6 +229,8 @@ def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=
         a += ['--tools', tools]
     if no_ma:
         a.append('--no-missalignment')
+    if miniforge_dir and not conda_base:         # only used when conda is missing
+        a += ['--miniforge-dir', os.path.abspath(os.path.expanduser(miniforge_dir))]
     if conda_base:
         a += ['--conda', os.path.join(conda_base, 'etc', 'profile.d', 'conda.sh')]
     return a
@@ -414,6 +416,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     c1.columnconfigure(1, weight=1)
     folder = tk.StringVar(value=default_folder())
     no_ma = tk.BooleanVar(value=False)
+    mf_dir = tk.StringVar(value=os.path.join(os.path.expanduser('~'), 'miniforge3'))
     tk.Label(c1, text='easiermode folder', font=BOLD, bg='white').grid(row=2, column=0, sticky='w', padx=(0, 10))
     ttk.Entry(c1, textvariable=folder).grid(row=2, column=1, sticky='we', pady=2)
 
@@ -428,6 +431,19 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     tk.Checkbutton(c1, text='without MissAlignment (11 GB less; only for a new install)', variable=no_ma,
                    font=SMALL, bg='white', activebackground='white', highlightthickness=0).grid(
         row=4, column=1, sticky='w')
+    mf_row = [tk.Label(c1, text='conda folder', font=BOLD, bg='white'), ttk.Entry(c1, textvariable=mf_dir),
+              ttk.Button(c1, text='Browse...', command=lambda: mf_dir.set(
+                  filedialog.askdirectory(initialdir=os.path.dirname(mf_dir.get().rstrip('/')) or '~') or mf_dir.get())),
+              tk.Label(c1, text='conda was not found: Miniforge (about 1 GB) is installed here. Change it if your home '
+                                'folder is small.', font=SMALL, fg='#6b7280', bg='white', justify='left',
+                       wraplength=760)]
+
+    def show_conda_row(missing):
+        """The conda folder line is only shown when conda is missing (otherwise nothing is installed there)."""
+        grid = ({'row': 6, 'column': 0, 'sticky': 'w', 'padx': (0, 10)}, {'row': 6, 'column': 1, 'sticky': 'we', 'pady': 2},
+                {'row': 6, 'column': 2, 'padx': (6, 0)}, {'row': 7, 'column': 1, 'columnspan': 2, 'sticky': 'w'})
+        for w, g in zip(mf_row, grid):
+            w.grid(**g) if missing else w.grid_remove()
     note = tk.StringVar(value='')
     tk.Label(c1, textvariable=note, font=SMALL, fg='#6b7280', bg='white', justify='left', wraplength=860).grid(
         row=5, column=0, columnspan=3, sticky='w', pady=(4, 0))
@@ -531,6 +547,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         s = state(folder.get().strip())
         for key, _, _ in STEPS:
             mark(key, *s[key])
+        show_conda_row(s['conda'][0] != 'done')
         if s['conda'][0] != 'done':
             note.set(s['conda'][1])
         f = os.path.abspath(os.path.expanduser(folder.get().strip() or REPO))
@@ -544,7 +561,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         return s
 
     def settings():
-        return (folder.get().strip(), bool(no_ma.get()))
+        return (folder.get().strip(), bool(no_ma.get()), mf_dir.get().strip())
 
     def start(apply):
         s = show_state()
@@ -555,7 +572,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             status.set('Fix this first: ' + bad[0])
             return False
         argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(),
-                       tools=other_tools(folder.get().strip()))   # workstation/hpc: found by itself
+                       tools=other_tools(folder.get().strip()),   # workstation/hpc: found by itself
+                       miniforge_dir=mf_dir.get().strip() or None)
         if apply:
             open_log()
         say('$ %s\n' % ' '.join(argv))

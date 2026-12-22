@@ -23,7 +23,10 @@ if conda is missing). It only shows its plan until you add `--apply`:
 curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash                 # plan
 curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash -s -- --apply   # does it
 ```
-Options after `--`: `--folder <folder>` (default `~/easiermode`), `--gui` (open the Setup window on a desktop instead
+In a terminal, `--apply` first shows where easiermode, the new conda (only if conda is missing) and the tools
+will go, lets you type another folder for each (Enter keeps the shown one), and asks `Install here? [Y/n]` before
+anything is installed. `--yes` skips the questions.
+Options after `--`: `--folder <folder>` (default `~/easiermode`), `--conda-dir <folder>` (default `~/miniforge3`), `--tools-root <folder>` (default `<folder>/tools`), `--gui` (open the Setup window on a desktop instead
 of installing in the terminal), `--repo-url <url>` (another fork), `--tools <folder>` (your lab's tools).
 
 **Easiest (beginners): one command does steps 1 and 2** (conda if missing + env + tools + connecting them). After the `git clone`

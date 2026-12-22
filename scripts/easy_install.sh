@@ -15,6 +15,8 @@
 #   --conda <conda.sh>  <conda>/etc/profile.d/conda.sh (default: the conda of this terminal)
 #   --repo-url <url>    where easiermode is cloned from when --folder is new (default: $EASIERMODE_REPO_URL, else the
 #                       asav9 fork https://github.com/asav9/easiermode.git)
+#   --tools-root <folder>  where NEW tools are installed (default: <easiermode folder>/tools; about 35 GB)
+#   --miniforge-dir <folder>  where Miniforge goes when conda is missing (default: ~/miniforge3)
 #   --no-install-conda  do not install Miniforge when conda is missing (stop instead)
 #
 # Needs: internet and about 40 GB free. conda is installed for you (Miniforge in ~/miniforge3, scripts/install_miniforge.sh)
@@ -26,18 +28,20 @@ set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 URL="${EASIERMODE_REPO_URL:-https://github.com/asav9/easiermode.git}"
-APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=(); INSTALL_CONDA=1
+APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=(); INSTALL_CONDA=1; TOOLS_ROOT=; TOOLS_EXISTING=
 while [ $# -gt 0 ]; do
   case "$1" in
     --folder) FOLDER="$2"; shift; shift; continue ;;
     --apply) APPLY=1 ;;
-    --tools) TOOLS="$2"; PASS+=("$1"); shift ;;
+    --tools) TOOLS="$2"; TOOLS_EXISTING=1; PASS+=("$1"); shift ;;
+    --tools-root) TOOLS_ROOT="$2"; PASS+=("$1"); shift ;;
+    --miniforge-dir) MINIFORGE_DIR="$2"; PASS+=("$1"); shift ;;
     --no-missalignment) TOOLS_ARGS+=(--no-missalignment) ;;
     --conda) CONDA_SH="$2"; PASS+=("$1"); shift ;;
     --site) SITE="$2"; PASS+=("$1"); shift ;;
     --repo-url) URL="$2"; PASS+=("$1"); shift ;;
     --no-install-conda) INSTALL_CONDA=0 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see: bash $0 --help)"; exit 2 ;;
   esac
   PASS+=("$1"); shift
@@ -82,7 +86,7 @@ if [ -n "$FOLDER" ] && [ "$(readlink -m "$FOLDER")" != "$REPO" ]; then
   git clone "$URL" "$FOLDER"
   exec bash "$FOLDER/scripts/easy_install.sh" "${PASS[@]}"
 fi
-[ -z "$TOOLS" ] && TOOLS="$REPO/tools"
+[ -z "$TOOLS" ] && TOOLS="${TOOLS_ROOT:-$REPO/tools}"
 TOOLS="$(readlink -m "$TOOLS")"
 ENV=easiermode
 
@@ -142,7 +146,7 @@ else
 fi
 if [ $HAVE_TOOLS = 1 ]; then
   echo "   2. tools             : installed already ($TOOLS/VERSIONS.txt); skipped"
-elif [ -e "$TOOLS" ] && [ "$TOOLS" != "$REPO/tools" ]; then
+elif [ -n "$TOOLS_EXISTING" ] && [ -e "$TOOLS" ]; then
   echo "   2. tools             : STOP: $TOOLS has no VERSIONS.txt (not a finished tool install)"
 else
   echo "   2. tools             : install into $TOOLS with scripts/install_tools.sh (about 35 GB, 30-60 min;"
@@ -155,7 +159,7 @@ if [ $HAVE_TOOLS = 0 ] && [ $NEED_CONDA = 1 ]; then
   echo "== Checks of the tool install: run after conda is installed (this is a dry-run, conda is not there yet)"
   echo
 elif [ $HAVE_TOOLS = 0 ]; then
-  if [ -e "$TOOLS" ] && [ "$TOOLS" != "$REPO/tools" ]; then
+  if [ -n "$TOOLS_EXISTING" ] && [ -e "$TOOLS" ]; then
     echo "Stopped: give the folder of a finished tool install (the one with VERSIONS.txt), or leave --tools out."
     exit 1
   fi
@@ -168,7 +172,7 @@ fi
 
 if [ $APPLY = 0 ]; then
   echo "RESULT: dry-run. Nothing was changed. If the plan looks right, run:"
-  echo "    bash $REPO/scripts/easy_install.sh --apply$([ "$TOOLS" != "$REPO/tools" ] && echo " --tools $TOOLS")"
+  echo "    bash $REPO/scripts/easy_install.sh --apply$([ -n "$TOOLS_EXISTING" ] && echo " --tools $TOOLS"; [ -n "$TOOLS_ROOT" ] && echo " --tools-root $TOOLS_ROOT")"
   exit 0
 fi
 
