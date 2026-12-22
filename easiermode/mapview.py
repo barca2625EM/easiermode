@@ -148,6 +148,67 @@ def stitch(mrc, section=0, max_size=3000, which=None, raw=False):
     return out, b
 
 
+def region(mrc, n, box, b):
+    """A part of what picture(mrc, n) shows, read again from the file at binning b (1 = full resolution), so a
+    zoomed-in view is as sharp as the data. box = (left, top, right, bottom) in full-resolution pixels of the whole
+    picture (columns from the left, rows from the top). Returns float32 (rows from the top; 0 where no piece is),
+    about (bottom - top) / b x (right - left) / b. Montage pieces are blended as stitch() blends them."""
+    import numpy as np
+    import mrcfile
+    l, t, r, btm = (int(v) for v in box)
+    b = max(1, int(b))
+    oh, ow = max(1, (btm - t) // b), max(1, (r - l) // b)
+    with mrcfile.mmap(mrc, permissive=True, mode='r') as m:
+        d = m.data if m.data.ndim == 3 else m.data[None]
+        if not is_montage(mrc):
+            a = d[max(0, min(d.shape[0] - 1, int(n)))]
+            H, W = a.shape
+            out = np.zeros((oh, ow), np.float32)
+            u0, u1 = max(0, H - btm), min(H, H - t)            # file rows (y up) of the box
+            c0, c1 = max(0, l), min(W, r)
+            if u1 > u0 and c1 > c0:
+                p = _bin(np.asarray(a[u0:u1, c0:c1])[::-1], b)
+                rr, cc = (max(0, H - u1) - max(0, t)) // b, (c0 - l) // b
+                hh, ww = min(p.shape[0], oh - rr), min(p.shape[1], ow - cc)
+                out[rr:rr + hh, cc:cc + ww] = p[:hh, :ww]
+            out[out == 0] = 1e-3                                  # real zeros are not "no piece"
+            return out
+        pcs = pieces(mrc + '.mdoc').get(n) or []
+        ph, pw = d.shape[1], d.shape[2]
+        x0, y0 = min(x for _, x, _ in pcs), min(y for _, _, y in pcs)
+        H = max(y for _, _, y in pcs) - y0 + ph
+        acc = np.zeros((oh + 2, ow + 2), np.float32)
+        wsum = np.zeros_like(acc)
+        edge = 0.08 * max(ph, pw)
+        for z, x, y in pcs:
+            if z >= d.shape[0]:
+                continue
+            px = x - x0
+            top = H - (y - y0 + ph)                               # the piece's top row in the picture
+            c0, c1 = max(0, l - px), min(pw, r - px)
+            q0, q1 = max(0, t - top), min(ph, btm - top)          # rows of the turned-over piece
+            if c1 <= c0 or q1 <= q0:
+                continue
+            c0 += (-(px + c0 - l)) % b                            # on the output grid
+            q0 += (-(top + q0 - t)) % b
+            if c1 - c0 < b or q1 - q0 < b:
+                continue
+            part = np.asarray(d[z][ph - q1:ph - q0, c0:c1])[::-1]  # file rows are y up
+            p = _bin(part, b)
+            ys = q0 + b * np.arange(p.shape[0]) + b / 2.0
+            xs = c0 + b * np.arange(p.shape[1]) + b / 2.0
+            wy = np.minimum(np.minimum(ys, ph - ys) / edge, 1.0)
+            wx = np.minimum(np.minimum(xs, pw - xs) / edge, 1.0)
+            w = np.outer(wy, wx) + 1e-4
+            rr, cc = (top + q0 - t) // b, (px + c0 - l) // b
+            hh, ww = min(p.shape[0], acc.shape[0] - rr), min(p.shape[1], acc.shape[1] - cc)
+            if hh <= 0 or ww <= 0:
+                continue
+            acc[rr:rr + hh, cc:cc + ww] += p[:hh, :ww] * w[:hh, :ww]
+            wsum[rr:rr + hh, cc:cc + ww] += w[:hh, :ww]
+    return np.where(wsum > 0, acc / np.maximum(wsum, 1e-6), 0)[:oh, :ow].astype(np.float32)
+
+
 def sections(mrc):
     """(kind, [numbers]) of what can be shown from a file: ('montage', montage numbers) for a SerialEM montage,
     else ('slice', 0 .. nz-1) (a single image, a stack)."""

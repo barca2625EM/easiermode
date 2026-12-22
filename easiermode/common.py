@@ -36,7 +36,7 @@ class Log:
         self('=' * 78)
 
     def append_to(self, path):
-        with open(path, 'a') as fh:
+        with open(path, 'a', encoding='utf-8', errors='replace') as fh:
             fh.write('\n'.join(self.lines) + '\n\n')
 
 

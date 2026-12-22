@@ -91,3 +91,19 @@ def test_project_src(tmp_path):
     (tmp_path / 'easiermode.yaml').write_text('project:\n  name: x\n  src: /data/raw\n')
     assert map_gui.project_src(str(tmp_path)) == '/data/raw'
     assert map_gui.project_src(str(tmp_path / 'none')) == '' and map_gui.project_src('') == ''
+
+
+def test_region_reads_a_part_again(tmp_path):
+    p = _montage(tmp_path)
+    whole, b = mv.stitch(p, 1, raw=True)
+    part = mv.region(p, 1, (0, 0, 19, 8), 1)                  # everything, at full resolution
+    assert part.shape == whole.shape and np.allclose(part, whole, rtol=1e-4)
+    right = mv.region(p, 1, (12, 2, 18, 6), 1)                 # only the second piece: rows from the top
+    assert right.shape == (4, 6) and np.allclose(right, 400)
+    two = mv.region(p, 1, (0, 0, 18, 8), 2)                    # binned 2
+    assert two.shape == (4, 9) and np.allclose(two[:, 0], 300) and np.allclose(two[:, -1], 400)
+    v = tmp_path / 'view.mrc'
+    a = np.arange(48, dtype=np.float32).reshape(6, 8) + 1
+    with mrcfile.new(str(v)) as m:
+        m.set_data(a)
+    assert np.allclose(mv.region(str(v), 0, (2, 1, 5, 3), 1), a[::-1][1:3, 2:5])

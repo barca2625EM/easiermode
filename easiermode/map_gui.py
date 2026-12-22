@@ -125,11 +125,12 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
     ttk.Scale(row3, from_=0, to=60, variable=lo, command=lambda v: redraw()).pack(side='left', padx=6)
     tk.Label(row3, text='bright', bg=bg).pack(side='left')
     ttk.Scale(row3, from_=40, to=100, variable=hi, command=lambda v: redraw()).pack(side='left', padx=6)
-    ttk.Button(row3, text='Auto', command=lambda: (lo.set(1.0), hi.set(99.8), redraw())).pack(side='left', padx=6)
+    ttk.Button(row3, text='Auto', command=lambda: auto()).pack(side='left', padx=6)
     ttk.Button(row3, text='Save PNG...', command=lambda: save_png()).pack(side='left', padx=6)
     if close:
         ttk.Button(row3, text='Close', command=close).pack(side='left', padx=6)
-    tk.Label(row3, text='wheel: zoom   drag: move   double-click: whole map / open a tilt series', font=(FAM, 10),
+    tk.Label(row3, text='wheel: zoom   drag: move   double-click: whole map / open a tilt series   Auto: contrast '
+                        'of what is shown', font=(FAM, 10),
              fg=GRAY, bg=bg).pack(side='left', padx=12)
 
     def alive():
@@ -257,6 +258,7 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         if gen != st['gen']:
             return
         st['img'] = img
+        st.update(src=(p, sec, b), imgid=st.get('imgid', 0) + 1, hi=None)
         cov = img[::4, ::4]
         st['sample'] = np.sort(cov[cov != 0].ravel()) if (cov != 0).any() else np.array([0.0, 1.0])
         st.update(zoom=1.0, u=0.5, v=0.5)
@@ -312,26 +314,95 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
     lst.bind('<<ListboxSelect>>', lambda e: lst.curselection() and select(lst.get(lst.curselection()[0]), True))
     lst.bind('<Double-Button-1>', lambda e: open_pick())
 
-    def picture(width, height):
-        """What the canvas shows: the part of the map at the current zoom, fitted into width x height. Keeps
-        st['view'] = (x0, y0, cw, ch, k) to put the markers on it."""
+    def scale(width, height):
+        """Screen pixels per picture pixel: the whole map fits at zoom 1."""
+        H, W = st['img'].shape
+        return min(width / float(W), height / float(H)) * st['zoom']
+
+    def picture(width, height, k=None):
+        """What the canvas (width x height) shows: the part of the map at the current zoom; zoomed in, it fills the
+        canvas (also for a long, narrow lamella map). k given (Save PNG): the part shown now, at k screen pixels
+        per picture pixel. Keeps st['view'] = (x0, y0, cw, ch, k) to put the markers on it."""
         img = st['img']
         H, W = img.shape
-        z = st['zoom']
-        u = min(max(st['u'], 0.5 / z), 1 - 0.5 / z)
-        v = min(max(st['v'], 0.5 / z), 1 - 0.5 / z)
-        st['u'], st['v'] = u, v
-        cw, ch = max(2, int(W / z)), max(2, int(H / z))
-        x0 = min(max(0, int(u * W - cw / 2)), W - cw)
-        y0 = min(max(0, int(v * H - ch / 2)), H - ch)
-        crop = img[y0:y0 + ch, x0:x0 + cw]
+        if k is not None:
+            x0, y0, cw, ch, _ = st['view']
+        else:
+            k = scale(width, height)
+            cw, ch = max(2, min(W, int(round(width / k)))), max(2, min(H, int(round(height / k))))
+            u = min(max(st['u'], cw / 2.0 / W), 1 - cw / 2.0 / W)
+            v = min(max(st['v'], ch / 2.0 / H), 1 - ch / 2.0 / H)
+            st['u'], st['v'] = u, v
+            x0 = min(max(0, int(u * W - cw / 2.0)), W - cw)
+            y0 = min(max(0, int(v * H - ch / 2.0)), H - ch)
+        st['view'] = (x0, y0, cw, ch, k)
+        key = (st.get('imgid'), x0, y0, cw, ch)
+        hi_ = st.get('hi')
+        if hi_ and hi_[0] == key:              # this part read again from the file, sharper
+            crop = hi_[1]
+        else:
+            crop = img[y0:y0 + ch, x0:x0 + cw]
+            sharpen(key, k)
         l, h = levels()
         g = (np.clip((crop - l) / (h - l), 0, 1) * 255).astype(np.uint8)
         g[crop == 0] = 0
-        k = min(width / float(cw), height / float(ch))
-        st['view'] = (x0, y0, cw, ch, k)
-        return Image.fromarray(g).resize((max(1, int(cw * k)), max(1, int(ch * k))),
-                                         Image.BILINEAR if k > 1 else Image.LANCZOS)
+        size = (max(1, int(cw * k)), max(1, int(ch * k)))
+        if g.shape[1] > size[0] * 1.5:
+            how = Image.LANCZOS
+        else:
+            how = Image.BICUBIC if g.shape[1] < size[0] else Image.LANCZOS
+        return Image.fromarray(g).resize(size, how)
+
+    def sharpen(key, k):
+        """Zoomed in on a binned map: read the shown part again from the file at about one file pixel per screen
+        pixel (after the mouse rests 0.25 s), then draw that instead."""
+        p, sec, b = st.get('src', (None, 0, 1))
+        if not p or b <= 1 or k <= 1.2:
+            return
+        b2 = max(1, int(b / k))
+        if b2 >= b:
+            return
+        st['want_hi'] = key
+        if st.get('hi_timer'):
+            try:
+                cv.after_cancel(st['hi_timer'])
+            except tk.TclError:
+                pass
+        _, x0, y0, cw, ch = key
+
+        def go():
+            st['hi_timer'] = None
+            if st.get('want_hi') != key:
+                return
+
+            def job():
+                try:
+                    a = mv.region(p, sec, (x0 * b, y0 * b, (x0 + cw) * b, (y0 + ch) * b), b2)
+                except Exception:
+                    return
+                root.after(0, got, key, a)
+            threading.Thread(target=job, daemon=True).start()
+        st['hi_timer'] = cv.after(250, go)
+
+    def got(key, a):
+        if not alive() or st.get('want_hi') != key:
+            return
+        st['hi'] = (key, a)
+        redraw()
+
+    def auto():
+        """Contrast from the part shown now (zoomed in: that part, not the whole map)."""
+        if st['img'] is None or not st.get('view'):
+            return
+        x0, y0, cw, ch, _ = st['view']
+        hi_ = st.get('hi')
+        a = hi_[1] if hi_ and hi_[0] == (st.get('imgid'), x0, y0, cw, ch) else st['img'][y0:y0 + ch, x0:x0 + cw]
+        a = a[::max(1, a.shape[0] // 400), ::max(1, a.shape[1] // 400)]
+        if (a != 0).any():
+            st['sample'] = np.sort(a[a != 0].ravel())
+        lo.set(1.0)
+        hi.set(99.8)
+        redraw()
 
     def levels():
         s = st['sample']
@@ -389,10 +460,12 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         z1 = min(16.0, max(1.0, z0 * (1.25 if up else 0.8)))
         w, h = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
         H, W = st['img'].shape
-        k = min(w / (W / z0), h / (H / z0))        # the point under the mouse stays under it
-        fx = (e.x - w / 2.0) / k / W
-        fy = (e.y - h / 2.0) / k / H
-        st.update(zoom=z1, u=st['u'] + fx * (1 - z0 / z1), v=st['v'] + fy * (1 - z0 / z1))
+        x0, y0, cw, ch, k0 = st['view']            # the point under the mouse stays under it
+        ox, oy = w / 2.0 - cw * k0 / 2.0, h / 2.0 - ch * k0 / 2.0
+        ix, iy = x0 + (e.x - ox) / k0, y0 + (e.y - oy) / k0
+        st['zoom'] = z1
+        k1 = scale(w, h)
+        st.update(u=(ix - (e.x - w / 2.0) / k1) / W, v=(iy - (e.y - h / 2.0) / k1) / H)
         redraw()
 
     def press(e):
@@ -406,8 +479,7 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             return
         x0, y0, u0, v0 = st['drag']
         H, W = st['img'].shape
-        w, h = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
-        k = min(w / (W / st['zoom']), h / (H / st['zoom']))
+        k = scale(max(cv.winfo_width(), 1), max(cv.winfo_height(), 1))
         st.update(u=u0 - (e.x - x0) / k / W, v=v0 - (e.y - y0) / k / H)
         redraw()
 
@@ -437,9 +509,13 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
                                            filetypes=[('PNG', '*.png')])
         if not out:
             return
-        H, W = st['img'].shape
-        z = st['zoom']
-        im = picture(int(W / z), int(H / z)).convert('RGB')     # the part shown, at the map's own pixels
+        x0, y0, cw, ch, k = st['view']
+        hi_ = st.get('hi')
+        b, b2 = st.get('src', (None, 0, 1))[2], 0
+        if hi_ and hi_[0] == (st.get('imgid'), x0, y0, cw, ch):
+            b2 = max(1, int(round(b * cw / float(hi_[1].shape[1]))))
+        im = picture(0, 0, k=b / float(b2) if b2 else 1.0)       # the part shown, at the file's own pixels
+        im = im.convert('RGB')
         if marks_on.get():
             dr = ImageDraw.Draw(im)
             r = max(4, int(min(im.size) / 150))

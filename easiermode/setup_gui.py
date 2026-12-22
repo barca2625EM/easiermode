@@ -592,12 +592,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         status.set('Installing ... (keep this window open)' if apply else 'Checking ...')
 
         def job():
-            env = dict(os.environ, PYTHONNOUSERSITE='1')
+            env = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
             env.pop('PYTHONPATH', None)
             try:
                 pr = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
-                                      start_new_session=True)   # its own group: Stop ends conda/pip too
+                                      encoding='utf-8', errors='replace', start_new_session=True)   # its own group: Stop ends conda/pip too
             except OSError as e:
                 root.after(0, finish, apply, 1, 'ERROR: %s\n' % e, None)
                 return
@@ -635,7 +635,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         begin_timer()
         set_busy(True)
         status.set('%s: checking ...' % what)
-        env = dict(os.environ, PYTHONNOUSERSITE='1')
+        env = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
         env.pop('PYTHONPATH', None)
         if machine()[1] == 'no GPU':
             env.setdefault('CONDA_OVERRIDE_CUDA', '12.9')     # as easy_install.sh: no GPU needed to install
@@ -650,7 +650,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                 try:
                     pr = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                           stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
-                                          start_new_session=True)
+                                          encoding='utf-8', errors='replace', start_new_session=True)
                 except OSError as e:
                     text += 'ERROR: %s\n' % e
                     root.after(0, say, 'ERROR: %s\n' % e)

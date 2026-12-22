@@ -342,7 +342,7 @@ def run_stages(cfg, p, log_path):
     from .recon import Runner, conda_sh_for
     from .validate import run_validate
     work = p['work']
-    with open(log_path, 'a') as fh:
+    with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
         fh.write('\n==== easiermode post: validate ====\n')
     print('')
     print('==== validate ====')
@@ -479,6 +479,6 @@ def run_post(cfg, apply=False, denoise=None, segment=None, method=None, ts=None)
         progress.write_snapshot(os.path.abspath(os.path.expanduser(work)), cfg, groups=('post',))   # config values only
     msg = 'easiermode post finished with code %d after %.1f h. Log: %s' % (rc, (time.time() - t0) / 3600, log_path)
     print(msg)
-    with open(log_path, 'a') as fh:
+    with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
         fh.write(msg + '\n')
     return rc

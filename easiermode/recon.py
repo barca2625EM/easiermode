@@ -283,7 +283,7 @@ class Runner:
             self.prefix += 'conda activate --stack %s && ' % shlex.quote(e)
         self.lock = threading.Lock()
         self.env = None                 # optional environment for the shell (e.g. warp removed from PATH)
-        self.fh = open(log_path, 'a', buffering=1)
+        self.fh = open(log_path, 'a', buffering=1, encoding='utf-8', errors='replace')
 
     def say(self, msg=''):
         with self.lock:
@@ -299,6 +299,8 @@ class Runner:
         t0 = time.time()
         env = dict(self.env if self.env is not None else os.environ)
         env['PYTHONNOUSERSITE'] = '1'        # tools never pick up packages from ~/.local (pip install --user)
+        env['PYTHONIOENCODING'] = 'utf-8'    # progress bars (tqdm's blocks) stay characters, not \u2588 escapes,
+                                              # also where the locale is not UTF-8
         env.pop('PYTHONPATH', None)
         p = subprocess.Popen(['bash', '-c', full], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                              start_new_session=True)     # own process group: stopped as a whole by kill_children
@@ -716,7 +718,7 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
 
     def say(msg=''):
         print(msg, flush=True)
-        with open(log_path, 'a') as fh:
+        with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
             fh.write(msg + '\n')
 
     def ma_runner(env):

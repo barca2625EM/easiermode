@@ -119,6 +119,7 @@ def script_text(cfg, job, sl, command, stamp):
               'echo "easiermode %s job ${SLURM_JOB_ID:-none} on $(hostname) start $(date)"' % __version__,
               'echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"',
               'nvidia-smi -L || echo "WARNING: nvidia-smi failed (no GPU on this node?)"',
+              'export PYTHONIOENCODING=utf-8    # progress bars as characters in the logs (not \\u2588)',
               'cd %s || exit 1' % shlex.quote(work),
               command,
               'rc=$?',

@@ -392,7 +392,8 @@ def measure_axis(cfg, apply=False, n=5, say=None):
                 ts = queue.pop(0)
             cmd = recon.aretomo_command(s, os.path.join(MEASURE_DIR, ts), gpu, mode='search')
             with open(os.path.join(out, ts, 'aretomo3.log'), 'w') as fh:
-                code = subprocess.call(['bash', '-c', cmd], cwd=work, stdout=fh, stderr=subprocess.STDOUT)
+                code = subprocess.call(['bash', '-c', cmd], cwd=work, stdout=fh, stderr=subprocess.STDOUT,
+                                       env=dict(os.environ, PYTHONIOENCODING='utf-8'))
             with lock:
                 log('    %s: AreTomo3 exit %d (log %s)' % (ts, code, os.path.join(MEASURE_DIR, ts, 'aretomo3.log')))
 

@@ -22,6 +22,12 @@ import threading
 from . import config as cfgmod
 from .setup_gui import failure_reason
 
+
+def UTF8_ENV():
+    """Environment for the easiermode processes the gui starts: they write UTF-8 (progress bars stay characters,
+    not \\u2588 escapes, also where the locale is not UTF-8)."""
+    return dict(os.environ, PYTHONIOENCODING='utf-8')
+
 DENOISE = ('off', 'cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
 DENOISE_HELP = {'off': 'no denoising',
                 'cryocare': 'trained on this dataset; removes only noise (best for measuring)',
@@ -383,7 +389,8 @@ def run_status(work, timeout=300):
         return 'No easiermode.yaml in %s yet: run the commands of the Project tab first.' % work
     try:
         out = subprocess.run([sys.executable, '-m', 'easiermode.cli', 'status', '--config', conf],
-                             capture_output=True, text=True, timeout=timeout)
+                             capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
+                             env=UTF8_ENV())
         return out.stdout + out.stderr
     except subprocess.TimeoutExpired:
         return 'easiermode status took longer than %d s (slow file system?); try again later.' % timeout
@@ -794,7 +801,8 @@ def main(work=None):
             text, code = '', 1
             try:            # --work is absolute; start in the home folder (the working folder may not exist yet)
                 pr = subprocess.Popen(argv, cwd=os.path.expanduser('~'), stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                      encoding='utf-8', errors='replace', env=UTF8_ENV())
             except OSError as e:
                 psay_('ERROR: %s\n' % e)
             else:
@@ -960,7 +968,7 @@ def main(work=None):
                 root.after(0, say, '$ %s%s\n' % (c, ' --apply' if apply else ''))
                 try:
                     pr = subprocess.Popen(argv, cwd=w, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                          bufsize=1)
+                                          bufsize=1, encoding='utf-8', errors='replace', env=UTF8_ENV())
                 except OSError as e:
                     root.after(0, say, 'ERROR: %s\n' % e)
                     code = 1
