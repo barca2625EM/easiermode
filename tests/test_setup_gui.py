@@ -104,3 +104,18 @@ def test_tool_rows_and_command(tmp_path):
     assert sg.can_write(str(tmp_path))
     c = sg.tool_command(str(tmp_path), 'easymode', True, '/c')
     assert c[2:] == ['--root', str(tmp_path), '--only', 'easymode', '--conda', '/c/etc/profile.d/conda.sh', '--apply']
+
+
+def test_failure_reason():
+    assert sg.failure_reason('') == ''
+    assert sg.failure_reason('a\nSTOP: no disk\nb\n') == 'STOP: no disk'
+    assert sg.failure_reason('a\nERROR: x\nSTOP: y\nb\n') == 'STOP: y'                # STOP names the cause
+    assert sg.failure_reason('ERROR: IceCream predict: exit 2\nERROR: denoise failed\nend\n') == \
+        'ERROR: IceCream predict: exit 2'                                              # the first error is the cause
+    assert sg.failure_reason('WARNING: kept\n\n  ValueError: bad\n\n') == 'ValueError: bad'
+
+
+def test_fmt_elapsed_and_log_path(tmp_path):
+    assert [sg.fmt_elapsed(x) for x in (3, 245, 3720)] == ['3 s', '4 min 05 s', '1 h 02 min']
+    p = sg.log_path(str(tmp_path), now=0)
+    assert p.startswith(str(tmp_path / '.easiermode' / 'install_logs' / 'install_')) and p.endswith('.log')

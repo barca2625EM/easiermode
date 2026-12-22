@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = 'easiermode'
@@ -233,6 +234,36 @@ def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=
     return a
 
 
+def failure_reason(text):
+    """The most useful line of a log that failed: the last STOP line (the scripts name the cause there), else the
+    FIRST ERROR line (later ones are often only its effect, e.g. "segment is not started"), else the last non-empty
+    line (e.g. the last line of a Python traceback). '' for an empty log."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    stop = [ln for ln in lines if ln.startswith('STOP')]
+    if stop:
+        return stop[-1]
+    err = [ln for ln in lines if ln.startswith('ERROR')]
+    if err:
+        return err[0]
+    return lines[-1] if lines else ''
+
+
+def fmt_elapsed(sec):
+    """'3 s', '4 min 05 s', '1 h 02 min'."""
+    sec = int(sec)
+    if sec < 60:
+        return '%d s' % sec
+    if sec < 3600:
+        return '%d min %02d s' % (sec // 60, sec % 60)
+    return '%d h %02d min' % (sec // 3600, sec % 3600 // 60)
+
+
+def log_path(home=None, now=None):
+    """Where the output of an install is kept: ~/.easiermode/install_logs/install_<date>_<time>.log"""
+    d = os.path.join(home or os.path.expanduser('~'), '.easiermode', 'install_logs')
+    return os.path.join(d, 'install_%s.log' % time.strftime('%Y%m%d_%H%M%S', time.localtime(now)))
+
+
 def step_of(line, current):
     """The step a line of easy_install.sh output starts (or current)."""
     for mark, step in MARKS:
@@ -412,6 +443,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     top2, c2 = card('Steps')
     pct = tk.StringVar(value='0 %')
     tk.Label(top2, textvariable=pct, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
+    elapsed = tk.StringVar(value='')
+    tk.Label(top2, textvariable=elapsed, font=SMALL, fg='#6B7A90', bg='white').pack(side='right', padx=(0, 10))
     pbar = ttk.Progressbar(top2, maximum=100, length=200)
     pbar.pack(side='right', padx=8)
     badges, details = {}, {}
@@ -435,13 +468,68 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     status = tk.StringVar(value='')
 
     # -- card 3: log --
-    _, c3 = card('Install log', expand=True)
+    top3, c3 = card('Install log', expand=True)
     out = text_box(tk, ttk, c3, 4, (mono, 10))
-    run = {'proc': None, 'checked': None, 'state': {}}
+    run = {'proc': None, 'checked': None, 'state': {}, 'log': None, 'log_path': None, 't0': None}
 
     def say(text):
         out.insert('end', text)
         out.see('end')
+        if run['log']:
+            try:
+                run['log'].write(text)
+                run['log'].flush()
+            except OSError:
+                run['log'] = None
+
+    def open_log():
+        """Keep what a real install prints in ~/.easiermode/install_logs/ (to send to whoever helps)."""
+        close_log()
+        p = log_path()
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            run['log'], run['log_path'] = open(p, 'w'), p
+        except OSError:
+            run['log'] = None
+
+    def close_log():
+        if run['log']:
+            try:
+                run['log'].close()
+            except OSError:
+                pass
+        run['log'] = None
+
+    def tick():
+        if run['t0'] is not None:
+            elapsed.set('running for ' + fmt_elapsed(time.time() - run['t0']))
+            root.after(1000, tick)
+
+    def begin_timer():
+        if run['t0'] is None:
+            run['t0'] = time.time()
+            tick()
+
+    def end_timer():
+        if run['t0'] is not None:
+            elapsed.set('took ' + fmt_elapsed(time.time() - run['t0']))
+            run['t0'] = None
+
+    def kept():
+        if not run['log_path']:
+            return ''
+        home = os.path.expanduser('~')
+        p = '~' + run['log_path'][len(home):] if run['log_path'].startswith(home + os.sep) else run['log_path']
+        return ' The log is kept in %s.' % p
+
+    def copy_log():
+        if not out.get('1.0', 'end').strip():
+            status.set('The log is empty.')
+            return
+        root.clipboard_clear()
+        root.clipboard_append(out.get('1.0', 'end').strip())
+        status.set('The log is copied: paste it in a message to whoever helps.' + kept())
+    ttk.Button(top3, text='Copy log', command=copy_log).pack(side='right')
 
     def mark(step, st, detail=None):
         run['state'][step] = st
@@ -483,7 +571,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             return False
         argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(),
                        tools=other_tools(folder.get().strip()))   # workstation/hpc: found by itself
+        if apply:
+            open_log()
         say('$ %s\n' % ' '.join(argv))
+        begin_timer()
         set_busy(True)
         status.set('Installing ... (keep this window open)' if apply else 'Checking ...')
 
@@ -527,6 +618,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                                           if have else '', name)):
             return
         out.delete('1.0', 'end')
+        open_log()
+        begin_timer()
         set_busy(True)
         status.set('%s: checking ...' % what)
         env = dict(os.environ, PYTHONNOUSERSITE='1')
@@ -535,7 +628,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             env.setdefault('CONDA_OVERRIDE_CUDA', '12.9')     # as easy_install.sh: no GPU needed to install
 
         def job():
-            code = 1
+            code, text = 1, ''
             for apply in (False, True):
                 argv = tool_command(tools, name, apply, find_conda())
                 root.after(0, say, '$ %s\n' % ' '.join(argv))
@@ -546,37 +639,49 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                                           stderr=subprocess.STDOUT, text=True, bufsize=1, env=env,
                                           start_new_session=True)
                 except OSError as e:
+                    text += 'ERROR: %s\n' % e
                     root.after(0, say, 'ERROR: %s\n' % e)
                     break
                 run['proc'] = pr
                 for line in pr.stdout:
+                    text += line
                     root.after(0, say, line)
                 code = pr.wait()
                 run['proc'] = None
                 if code:
                     break
-            root.after(0, tool_done, what, apply, code)
+            root.after(0, tool_done, what, apply, code, text)
         threading.Thread(target=job, daemon=True).start()
 
-    def tool_done(what, apply, code):
+    def tool_done(what, apply, code, text=''):
+        end_timer()
+        close_log()
         set_busy(False)
         show_inuse()
         show_state()
         if code == 0:
             status.set('Done: %s.' % what)
         elif not apply:
-            status.set('%s: the check found a problem (see the log). Nothing was changed.' % what)
+            why = failure_reason(text)
+            status.set('%s: the check found a problem%s. Nothing was changed.' % (what, ': ' + why if why else
+                                                                                  ' (see the log)'))
         else:
-            status.set('%s stopped (exit %d): the old version is back; see the log.' % (what, code))
+            why = failure_reason(text)
+            status.set('%s stopped (exit %d)%s. The old version is back.%s' % (what, code, ': ' + why if why else '',
+                                                                             kept()))
 
     def finish(apply, code, text, step):
         if run.pop('auto', False) and not apply and code == 0 and 'RESULT: dry-run' in text:
             run['checked'] = settings()
+            end_timer()
             set_busy(False)
             root.after(100, install)            # the automatic button: the check passed, so install now
             return
+        end_timer()
         if apply:
+            close_log()
             if code == 0:
+                auto_btn.config(text='Install everything (automatic)')
                 show_state()
                 show_inuse()
                 status.set('Done. Next: "Open the full easiermode window", or in a terminal: conda activate '
@@ -584,15 +689,20 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             else:
                 if step:
                     mark(step, 'FAILED')
-                status.set('Stopped with an error (exit %d): read the last lines of the log, fix the cause, then '
-                           '"Check" and "Install" again; finished steps are skipped.' % code)
+                why = failure_reason(text)
+                auto_btn.config(text='Retry install')
+                status.set('Stopped (exit %d)%s. Fix the cause, then press "Retry install": finished steps are '
+                           'skipped. "Copy log" copies the log for whoever helps.%s' % (
+                               code, ': ' + why if why else '', kept()))
             run['checked'] = None
         elif code == 0 and 'RESULT: dry-run' in text:
             run['checked'] = settings()
             status.set('Check passed: the plan is in the log. "Install" does it.')
         else:
             run['checked'] = None
-            status.set('The check found a problem (see the log). Nothing was changed.')
+            why = failure_reason(text)
+            status.set('The check found a problem%s. Nothing was changed.' % (': ' + why if why else
+                                                                               ' (see the log)'))
         set_busy(False)
 
     def install():
