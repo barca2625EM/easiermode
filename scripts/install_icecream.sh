@@ -66,7 +66,17 @@ echo "== $(date '+%T') IceCream ${IC_COMMIT:0:7}"
 "$ROOT/envs/icecream/bin/pip" install "git+$IC_REPO@$IC_COMMIT" >> "$LOG" 2>&1
 "$ROOT/envs/icecream/bin/pip" show icecream | grep -E '^(Name|Version)'
 [ -x "$ROOT/envs/icecream/bin/icecream" ] || { echo "ERROR: icecream missing in $ROOT/envs/icecream/bin"; exit 1; }
-"$ROOT/envs/icecream/bin/icecream" --help >> "$LOG" 2>&1
+# Login nodes limit the threads per user; OpenBLAS starts one per core (64 on many nodes) and fails with
+# "pthread_create failed". One thread each is enough for a --help check.
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+echo "== $(date '+%T') check: icecream --help"
+echo "   The first start imports torch, scipy and more. On a network drive (HPC research storage) this can take"
+echo "   5-15 minutes. Please wait and do NOT press Ctrl-C: an interrupted check leaves a half-finished install."
+if ! timeout 1800 "$ROOT/envs/icecream/bin/icecream" --help >> "$LOG" 2>&1; then
+  echo "ERROR: 'icecream --help' failed or took more than 30 min (see $LOG)."
+  echo "       To start over: rm -rf $ROOT/envs/icecream, then run this script again."
+  exit 1
+fi
 rm -rf "$PIP_CACHE_DIR"
 [ -f "$ROOT/VERSIONS.txt" ] && echo "IceCream        $("$ROOT/envs/icecream/bin/pip" show icecream | awk '/^Version/{print $2}') ${IC_COMMIT:0:7}  (torch $TORCH_VER; added $(date '+%F') by $USER)" >> "$ROOT/VERSIONS.txt"
 trap - ERR
