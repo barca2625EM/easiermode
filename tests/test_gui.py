@@ -176,3 +176,17 @@ def test_run_clock_finished_line():
     c = gui.RunClock(now=0.0)
     assert c.finished(3 * 3600 + 600, 0).startswith('Finished after 3 h 10 min (started ')
     assert 'with exit code 1' in c.finished(60, 1)
+
+
+def test_run_clock_headline_and_pretty_stage():
+    from easiermode.gui import RunClock, pretty_stage
+    c = RunClock(0.0)
+    assert c.headline() == ''
+    c.feed('easiermode run: step 6/6  recon', 1.0)
+    assert c.headline() == 'Step 6 of 6  ·  recon'
+    c.feed('STEP 1/8  motion + CTF (fs_motion_and_ctf)   (10:00:00)', 2.0)
+    assert c.headline() == 'Reconstruction step 1 of 8  ·  motion + CTF (fs_motion_and_ctf)'
+    assert pretty_stage('2 ts_import (tomostar)') == 'Tilt-series import'
+    assert pretty_stage('denoise (iso)') == 'Denoise (iso)'
+    assert pretty_stage('segment') == 'Segmentation'
+    assert pretty_stage('MissAlignment') == 'MissAlignment'

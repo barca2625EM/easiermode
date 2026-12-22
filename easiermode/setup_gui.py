@@ -27,8 +27,8 @@ STEPS = (('get', 'easiermode folder', 'cloned from GitHub if new; seconds'),
          ('connect', 'write your easiermode settings', 'seconds'))
 MARKS = (('== get easiermode', 'get'), ('== 1/3', 'env'), ('== 2/3', 'tools'), ('== 3/3', 'connect'))
 SITES = (('workstation', 'Workstation'), ('hpc', 'HPC (Slurm)'))
-BADGE = {'done': ('#e3f5e8', '#1a7f37'), 'running': ('#e6ecfb', '#2f55d4'), 'pending': ('#eef0f3', '#555b66'),
-         'FAILED': ('#fde8e8', '#c62828'), 'missing': ('#fde8e8', '#c62828'), 'problem': ('#fde8e8', '#c62828')}
+BADGE = {'done': ('#e3f5e8', '#2E9E62'), 'running': ('#DCE6FD', '#4C7DF0'), 'pending': ('#EEF1F6', '#6B7A90'),
+         'FAILED': ('#fde8e8', '#D64545'), 'missing': ('#fde8e8', '#D64545'), 'problem': ('#fde8e8', '#D64545')}
 
 
 def find_conda(environ=None, home=None):
@@ -295,10 +295,10 @@ def scroll_page(root, nb, tk, ttk, title, bg, padx, pady):
 
 def text_box(tk, ttk, parent, height, font):
     """The dark output box with its own scroll bar."""
-    f = tk.Frame(parent, bg='#1e1f24')
+    f = tk.Frame(parent, bg='#F7F9FC', highlightthickness=1, highlightbackground='#E3E8F0')
     f.pack(fill='both', expand=True)
-    t = tk.Text(f, height=height, wrap='word', font=font, bg='#1e1f24', fg='#e6e6e6',
-                insertbackground='#e6e6e6', relief='flat', padx=8, pady=6)
+    t = tk.Text(f, height=height, wrap='word', font=font, bg='#F7F9FC', fg='#33415C',
+                insertbackground='#33415C', relief='flat', padx=12, pady=8, highlightthickness=0)
     sb = ttk.Scrollbar(f, orient='vertical', command=t.yview)
     t.configure(yscrollcommand=sb.set)
     sb.pack(side='right', fill='y')
@@ -308,22 +308,27 @@ def text_box(tk, ttk, parent, height, font):
 
 def build(root, nb, tk, ttk, messagebox, filedialog):
     """Add the Tools tab to the notebook nb. Returns (stop, busy) for closing the window."""
-    body = scroll_page(root, nb, tk, ttk, 'Tools', '#f4f5f7', 40, 4)
+    body = scroll_page(root, nb, tk, ttk, 'Tools', '#F3F6FB', 40, 4)
     import tkinter.font as tkfont
     fam = tkfont.nametofont('TkDefaultFont').actual('family')     # a tuple ('TkDefaultFont', 10) is no font
     mono = tkfont.nametofont('TkFixedFont').actual('family')
-    FONT = (fam, 10)
-    BOLD = (fam, 10, 'bold')
-    SMALL = (fam, 9)
+    FONT = (fam, 11)
+    BOLD = (fam, 11, 'bold')
+    SMALL = (fam, 10)
 
     def card(title, expand=False):
-        c = tk.Frame(body, bg='white', highlightthickness=1, highlightbackground='#d8dbe0')
-        c.pack(fill='both' if expand else 'x', expand=expand, pady=4)
+        c = tk.Frame(body, bg='white', highlightthickness=1, highlightbackground='#E3E8F0')
+        c.pack(fill='both' if expand else 'x', expand=expand, pady=6)
         top = tk.Frame(c, bg='white')
-        top.pack(fill='x', padx=14, pady=(8, 2))
-        tk.Label(top, text=title.upper(), font=BOLD, fg='#4a5160', bg='white').pack(side='left')
+        top.pack(fill='x', padx=20, pady=(12, 4))
         inner = tk.Frame(c, bg='white')
-        inner.pack(fill='both', expand=expand, padx=14, pady=(0, 8))
+        how = dict(fill='both', expand=expand, padx=20, pady=(0, 12))
+        inner.pack(**how)
+        try:
+            from easiermode import theme
+            theme.fold(tk, c, top, inner, how, expand, fam, title)    # click the title: fold / unfold
+        except ImportError:
+            tk.Label(top, text=title, font=(fam, 14, 'bold'), fg='#1F2A44', bg='white').pack(side='left')
         return top, inner
 
     # -- card 0: the tools in use now (moved to the bottom of the tab at the end of build) --
@@ -333,7 +338,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     tk.Label(c0, textvariable=inuse, font=BOLD, bg='white', anchor='w').pack(fill='x')
     tbl = tk.Frame(c0, bg='white')
     tbl.pack(fill='x', pady=(4, 0))
-    tk.Label(c0, textvariable=inuse_v, font=SMALL, fg='#6b7280', bg='white', anchor='w', justify='left',
+    tk.Label(c0, textvariable=inuse_v, font=SMALL, fg='#6B7A90', bg='white', anchor='w', justify='left',
              wraplength=900).pack(fill='x', pady=(4, 0))
     tool_btns = []
 
@@ -349,25 +354,25 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             return
         mine = can_write(t)
         for j, h in enumerate(('tool', 'installed', 'tested with easiermode', '')):
-            tk.Label(tbl, text=h, font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(row=0, column=j,
+            tk.Label(tbl, text=h, font=SMALL, fg='#6B7A90', bg='white', anchor='w').grid(row=0, column=j,
                                                                                        sticky='w', padx=(0, 24))
         for i, (n, have, want, act) in enumerate(rows, 1):
             tk.Label(tbl, text=n, font=BOLD, bg='white').grid(row=i, column=0, sticky='w', padx=(0, 24))
             tk.Label(tbl, text=have or 'not installed', font=FONT, bg='white',
-                     fg='#1a1a1a' if have else '#c62828').grid(row=i, column=1, sticky='w', padx=(0, 24))
+                     fg='#1F2A44' if have else '#D64545').grid(row=i, column=1, sticky='w', padx=(0, 24))
             tk.Label(tbl, text=want or '?', font=FONT, bg='white').grid(row=i, column=2, sticky='w', padx=(0, 24))
             if act == 'ok':
-                tk.Label(tbl, text='● up to date', font=SMALL, bg='#e3f5e8', fg='#1a7f37', padx=6).grid(
+                tk.Label(tbl, text='● up to date', font=SMALL, bg='#e3f5e8', fg='#2E9E62', padx=6).grid(
                     row=i, column=3, sticky='w')
             elif not mine:
-                tk.Label(tbl, text='read-only: ask who installed it', font=SMALL, fg='#6b7280', bg='white').grid(
+                tk.Label(tbl, text='read-only: ask who installed it', font=SMALL, fg='#6B7A90', bg='white').grid(
                     row=i, column=3, sticky='w')
             else:
                 b = ttk.Button(tbl, text=('Install %s' if act == 'install' else 'Update to %s') % want,
                                command=lambda n=n, h=have, w=want: tool_job(t, n, h, w))
                 b.grid(row=i, column=3, sticky='w', pady=1)
                 tool_btns.append(b)
-                tk.Label(tbl, text=TOOL_COST.get(n, ''), font=SMALL, fg='#6b7280', bg='white').grid(
+                tk.Label(tbl, text=TOOL_COST.get(n, ''), font=SMALL, fg='#6B7A90', bg='white').grid(
                     row=i, column=4, sticky='w', padx=(8, 0))
         inuse_v.set('Update / Install changes only that tool, to the version easiermode was tested with (the old '
                     'one is kept as <its folder>.bak_<date>).'
@@ -394,36 +399,36 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             folder.set(d)
     ttk.Button(c1, text='Browse...', command=browse).grid(row=2, column=2, padx=(6, 0))
     hint = tk.StringVar(value='')
-    tk.Label(c1, textvariable=hint, font=SMALL, fg='#6b7280', bg='white', justify='left', wraplength=760).grid(
+    tk.Label(c1, textvariable=hint, font=SMALL, fg='#6B7A90', bg='white', justify='left', wraplength=760).grid(
         row=3, column=1, columnspan=2, sticky='w')
     tk.Checkbutton(c1, text='without MissAlignment (11 GB less; only for a new install)', variable=no_ma,
                    font=SMALL, bg='white', activebackground='white', highlightthickness=0).grid(
         row=4, column=1, sticky='w')
     note = tk.StringVar(value='')
-    tk.Label(c1, textvariable=note, font=SMALL, fg='#6b7280', bg='white', justify='left', wraplength=860).grid(
+    tk.Label(c1, textvariable=note, font=SMALL, fg='#6B7A90', bg='white', justify='left', wraplength=860).grid(
         row=5, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
     # -- card 2: steps, buttons --
     top2, c2 = card('Steps')
     pct = tk.StringVar(value='0 %')
-    tk.Label(top2, textvariable=pct, font=BOLD, fg='#2f55d4', bg='white').pack(side='right')
+    tk.Label(top2, textvariable=pct, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
     pbar = ttk.Progressbar(top2, maximum=100, length=200)
     pbar.pack(side='right', padx=8)
     badges, details = {}, {}
     c2.columnconfigure(0, weight=1, uniform='step')
     c2.columnconfigure(1, weight=1, uniform='step')
     for i, (key, title, cost) in enumerate(STEPS):          # 2 x 2: 1 2 / 3 4
-        cell = tk.Frame(c2, bg='white', highlightthickness=1, highlightbackground='#e5e7eb')
+        cell = tk.Frame(c2, bg='white', highlightthickness=1, highlightbackground='#E3E8F0')
         cell.grid(row=i // 2, column=i % 2, sticky='nsew', padx=(0 if i % 2 == 0 else 6, 0), pady=3)
         cell.columnconfigure(0, weight=1)
         tk.Label(cell, text='%d. %s' % (i + 1, title), font=BOLD, bg='white', anchor='w').grid(
             row=0, column=0, sticky='w', padx=8, pady=(4, 0))
         badges[key] = tk.Label(cell, text='', font=SMALL, width=10, padx=6, pady=1)
         badges[key].grid(row=0, column=1, sticky='e', padx=6, pady=(4, 0))
-        tk.Label(cell, text=cost, font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(
+        tk.Label(cell, text=cost, font=SMALL, fg='#6B7A90', bg='white', anchor='w').grid(
             row=1, column=0, columnspan=2, sticky='w', padx=8)
         details[key] = tk.StringVar(value='')
-        tk.Label(cell, textvariable=details[key], font=SMALL, fg='#6b7280', bg='white', anchor='w').grid(
+        tk.Label(cell, textvariable=details[key], font=SMALL, fg='#6B7A90', bg='white', anchor='w').grid(
             row=2, column=0, columnspan=2, sticky='w', padx=8, pady=(0, 4))
     bar = tk.Frame(c2, bg='white')
     bar.grid(row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
@@ -431,7 +436,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
 
     # -- card 3: log --
     _, c3 = card('Install log', expand=True)
-    out = text_box(tk, ttk, c3, 4, (mono, 9))
+    out = text_box(tk, ttk, c3, 4, (mono, 10))
     run = {'proc': None, 'checked': None, 'state': {}}
 
     def say(text):
@@ -648,7 +653,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     stop_btn.pack(side='left')
     open_btn = ttk.Button(bar, text='Open the full easiermode window', command=open_full)
     open_btn.pack(side='left', padx=6)
-    tk.Label(c2, textvariable=status, font=FONT, fg='#2f55d4', bg='white', justify='left', wraplength=960).grid(
+    tk.Label(c2, textvariable=status, font=FONT, fg='#4C7DF0', bg='white', justify='left', wraplength=960).grid(
         row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     def describe(*a):
@@ -688,8 +693,16 @@ def main():
     root = tk.Tk()
     root.title('easiermode tools')
     root.geometry('1100x1000')
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from easiermode import theme              # also before easiermode is installed (plain conda Python)
+        fam = theme.apply(root, tk, ttk)
+    except Exception:
+        theme = None
     nb = ttk.Notebook(root)
-    nb.pack(fill='both', expand=True, padx=6, pady=6)
+    nb.pack(fill='both', expand=True, padx=10, pady=(4, 10))
+    if theme:
+        theme.tab_bar(root, nb, tk, fam, 'easiermode', 'install and update the tools')
     stop, busy = build(root, nb, tk, ttk, messagebox, filedialog)
 
     def on_close():

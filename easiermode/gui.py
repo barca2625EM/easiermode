@@ -114,6 +114,14 @@ class RunClock:
                                                             time.strftime('%H:%M', time.localtime(self.start))))
         return ' '.join(parts)
 
+    def headline(self):
+        """Short title of where the run is, e.g. 'Reconstruction step 1 of 8  ·  motion + CTF' ('' before a step)."""
+        if self.inner:
+            return 'Reconstruction step %d of %d  ·  %s' % self.inner
+        if self.outer:
+            return 'Step %d of %d  ·  %s' % self.outer
+        return ''
+
     def finished(self, now, code):
         """The line after the run ended."""
         import time
@@ -319,6 +327,23 @@ def parse_status(text):
     return rows
 
 
+PRETTY = {'link (raw_frames + mdoc_clean)': 'Link raw data', '1 motion + CTF (frame series)': 'Motion + CTF',
+          '2 ts_import (tomostar)': 'Tilt-series import', '3 ts_stack (.st)': 'Tilt stacks',
+          '4 AreTomo3 alignment (.aln)': 'AreTomo3 alignment', '5 alignments imported': 'Import alignments',
+          '8 reconstruction': 'Reconstruction (tomograms)'}
+
+
+def pretty_stage(stage):
+    """A stage name of `easiermode status` in plain words for the progress card."""
+    if stage in PRETTY:
+        return PRETTY[stage]
+    for k, v in (('denoise (', 'Denoise ('), ('segment (', 'Segmentation ('), ('denoise -> ', 'Denoised -> '),
+                 ('segment -> ', 'Segmented -> ')):
+        if stage.startswith(k):
+            return v + stage[len(k):]
+    return {'denoise': 'Denoise', 'segment': 'Segmentation'}.get(stage, stage)
+
+
 def overall(rows):
     """Overall percent over the stages that are not skipped (None if nothing to count)."""
     use = [r[3] for r in rows if r[1] != 'skipped' and r[3] is not None]
@@ -384,19 +409,14 @@ def main(work=None):
         return 1
     root.title('easiermode')
     import tkinter.font as tkfont
-    FAM = tkfont.nametofont('TkDefaultFont').actual('family')   # ('TkDefaultFont', 10) would be no font at all
+    from . import theme
+    FAM = theme.apply(root, tk, ttk)              # soft palette, larger fonts (easiermode/theme.py)
     MONO = tkfont.nametofont('TkFixedFont').actual('family')
     root.geometry('1150x1000')
-    PAGE, CARD, GRAY, HEAD = '#f4f5f7', 'white', '#6b7280', '#4a5160'
-    sty = ttk.Style(root)
-    for w in ('TFrame', 'TLabel', 'TCheckbutton', 'TRadiobutton'):   # ttk widgets sit on the white cards
-        sty.configure(w, background=CARD)
-    sty.map('TCheckbutton', background=[('active', CARD)])
-    sty.map('TRadiobutton', background=[('active', CARD)])
-    sty.configure('Hint.TLabel', foreground=GRAY, font=(FAM, 9))
-    sty.configure('Bold.TLabel', font=(FAM, 10, 'bold'))
+    PAGE, CARD, GRAY, HEAD = theme.PAGE, theme.CARD, theme.SUB, theme.TEXT
     nb = ttk.Notebook(root)
-    nb.pack(fill='both', expand=True, padx=6, pady=6)
+    nb.pack(fill='both', expand=True, padx=10, pady=(4, 10))
+    theme.tab_bar(root, nb, tk, FAM)              # the name + rounded tab buttons instead of ttk tabs
     var = {k: (tk.BooleanVar(value=val) if isinstance(val, bool) else tk.StringVar(value=val))
            for k, val in list(DEFAULTS.items()) + list(POST_DEFAULTS.items())}
 
@@ -445,88 +465,107 @@ def main(work=None):
         return scroll_page(root, nb, tk, ttk, title, PAGE, 24, 6)
 
     def card(body, title, expand=False, right=None):
-        """A white card with an upper-case title; returns (header frame, content frame)."""
-        c = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground='#d8dbe0')
-        c.pack(fill='both' if expand else 'x', expand=expand, pady=4)
+        """A white card with a title that folds it (click); returns (header frame, content frame)."""
+        c = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=theme.LINE)
+        c.pack(fill='both' if expand else 'x', expand=expand, pady=6)
         top = tk.Frame(c, bg=CARD)
-        top.pack(fill='x', padx=14, pady=(8, 2))
-        tk.Label(top, text=title.upper(), font=(FAM, 10, 'bold'), fg=HEAD, bg=CARD).pack(side='left')
+        top.pack(fill='x', padx=20, pady=(12, 4))
         inner = tk.Frame(c, bg=CARD)
-        inner.pack(fill='both', expand=expand, padx=14, pady=(0, 10))
+        how = dict(fill='both', expand=expand, padx=20, pady=(0, 14))
+        inner.pack(**how)
+        theme.fold(tk, c, top, inner, how, expand, FAM, title, HEAD, CARD)     # click the title: fold / unfold
         return top, inner
 
     def dark_text(parent, height):
         """The dark output box, with its own scroll bar."""
         from .setup_gui import text_box
-        return text_box(tk, ttk, parent, height, (MONO, 9))
+        return text_box(tk, ttk, parent, height, (MONO, 10))
 
-    def clock_line(parent):
-        """One blue line over an output box: where a run is and how long it takes (RunClock). Returns
-        (start, feed, stop): feed(line) is True for a progress counter, which then stays out of the box."""
+    def progress_panel(body):
+        """The progress card: a ring with the whole run's percent, a headline (the current stage; while a run goes
+        on in this window also its time estimate from RunClock) and the stages of `easiermode status` as a list.
+        Returns (refresh, follow, clock_start, clock_feed, clock_stop): follow(True) refreshes every
+        AUTO_REFRESH_S while a run goes on; clock_feed(line) is True for a progress counter, which then stays
+        out of the output box."""
         import time
-        txt = tk.StringVar(value='')
-        tk.Label(parent, textvariable=txt, font=(FAM, 9, 'bold'), fg='#2f55d4', bg=CARD, justify='left',
-                 anchor='w', wraplength=980).pack(fill='x', pady=(0, 4))
-        st = {'clock': None, 'tick': None}
-
-        def show():
-            c = st['clock']
-            txt.set(c.text(time.time()) if c else '')
-
-        def tick():
-            show()
-            st['tick'] = root.after(20000, tick) if st['clock'] else None
-
-        def start():
-            st['clock'] = RunClock(time.time())
-            txt.set('')
-            if st['tick'] is None:
-                st['tick'] = root.after(20000, tick)
-
-        def feed(line):
-            c = st['clock']
-            if c is None:
-                return False
-            hide = c.feed(line, time.time())
-            if hide or STEP_RE.match(line.strip()):
-                root.after(0, show)
-            return hide
-
-        def stop(code):
-            c = st['clock']
-            if c:
-                txt.set(c.finished(time.time(), code))
-            st['clock'] = None
-        return start, feed, stop
-
-    def progress_panel(body, height=8):
-        """The project's progress as a card at the bottom of a tab (bar + percent + stages of `easiermode status`).
-        Returns (refresh, follow): follow(True) refreshes every AUTO_REFRESH_S while a run goes on."""
-        head, inner = card(body, 'Progress', expand=True)     # takes the room left, with the output box
-        pct = tk.StringVar(value='-- %')
+        head, inner = card(body, 'Progress')
         note = tk.StringVar(value='')
         auto = tk.BooleanVar(value=False)
         ttk.Button(head, text='Refresh', command=lambda: refresh()).pack(side='right')
         ttk.Checkbutton(head, text='every %d min' % (AUTO_REFRESH_S // 60), variable=auto,
-                        command=lambda: follow(auto.get())).pack(side='right', padx=6)
-        tk.Label(head, textvariable=note, font=(FAM, 9), fg=GRAY, bg=CARD).pack(side='right', padx=8)
-        tk.Label(head, textvariable=pct, font=(FAM, 10, 'bold'), fg='#2f55d4', bg=CARD).pack(side='right')
-        bar = ttk.Progressbar(head, maximum=100, length=220)
-        bar.pack(side='right', padx=8)
-        tv = ttk.Treeview(inner, columns=('state', 'pct', 'detail'), height=height)
-        for c, t, w in (('#0', 'stage', 240), ('state', 'state', 90), ('pct', '%', 50), ('detail', 'detail', 460)):
-            tv.heading(c, text=t)
-            tv.column(c, width=w, anchor='e' if c == 'pct' else 'w')
-        sb = ttk.Scrollbar(inner, orient='vertical', command=tv.yview)
-        tv.configure(yscrollcommand=sb.set)
-        sb.pack(side='right', fill='y')
-        tv.pack(side='left', fill='both', expand=True)
-        st = {'busy': False, 'follow': False}
+                        command=lambda: follow(auto.get())).pack(side='right', padx=10)
+        tk.Label(head, textvariable=note, font=(FAM, 10), fg=GRAY, bg=CARD).pack(side='right', padx=8)
+        cv = tk.Canvas(inner, bg=CARD, highlightthickness=0, height=150)
+        cv.pack(fill='x')
+        st = {'busy': False, 'follow': False, 'rows': None, 'clock': None, 'tick': None, 'clock_text': '',
+              'msg': 'Give the working folder, then press Refresh.'}
+
+        def draw(e=None):
+            cv.delete('all')
+            w = max(cv.winfo_width(), 600)
+            rows = st['rows'] or []
+            use = [r for r in rows if r[1] != 'skipped' and ' -> ' not in r[0]]   # not: other output folders
+            o = overall(use) if use else None
+            cur = next((i for i, r in enumerate(use) if r[1] != 'done'), None)
+            running = st['clock'] is not None
+            if not rows:
+                tag, title = 'PROGRESS', st['msg']
+            elif cur is None:
+                tag, title = 'PROGRESS', 'All steps done'
+            else:
+                tag = 'RUNNING IN THIS WINDOW' if running else 'PROGRESS OF THE WORKING FOLDER'
+                title = 'Step %d of %d  ·  %s' % (cur + 1, len(use), pretty_stage(use[cur][0]))
+            if running and st['clock'].headline():
+                tag, title = 'RUNNING IN THIS WINDOW', st['clock'].headline()
+            sub = st['clock_text'] or (use[cur][2] if rows and cur is not None else '')
+            cv.create_text(0, 14, text=tag, font=(FAM, 10, 'bold'), fill=theme.ACC, anchor='w')
+            cv.create_text(0, 46, text=title, font=(FAM, 18, 'bold'), fill=HEAD, anchor='w', width=w - 170)
+            cv.create_text(0, 74, text=sub, font=(FAM, 12), fill=GRAY, anchor='nw', width=w - 170)
+            r, cx, cy = 48, w - 70, 66
+            cv.create_oval(cx - r, cy - r, cx + r, cy + r, outline=theme.ACC2, width=12)
+            if o:
+                cv.create_arc(cx - r, cy - r, cx + r, cy + r, start=90, extent=-3.6 * min(o, 99.9), style='arc',
+                              outline=theme.ACC, width=12)
+            cv.create_text(cx, cy - 6, text='%s%%' % o if o is not None else '--', font=(FAM, 18, 'bold'), fill=HEAD)
+            cv.create_text(cx, cy + 18, text='whole run', font=(FAM, 9), fill=GRAY)
+            y = 112
+            for i, (stage, state, detail, pc) in enumerate(rows):
+                y += 38
+                ix = 14
+                if i < len(rows) - 1:
+                    cv.create_line(ix, y + 12, ix, y + 26, fill=theme.LINE, width=2)
+                run_row = state == 'partial' or (use and cur is not None and stage == use[cur][0] and running)
+                if state == 'done':
+                    cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, fill=theme.OK, outline='')
+                    cv.create_line(ix - 5, y, ix - 1, y + 4, ix + 6, y - 4, fill='white', width=2.5, capstyle='round')
+                elif run_row:
+                    cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, fill=theme.ACC2, outline=theme.ACC, width=2.5)
+                    cv.create_oval(ix - 4, y - 4, ix + 4, y + 4, fill=theme.ACC, outline='')
+                elif state == 'skipped':
+                    cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.WAIT, width=2, dash=(3, 3))
+                else:
+                    cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.WAIT, width=2)
+                dark = state == 'done' or run_row
+                cv.create_text(40, y, text=pretty_stage(stage), font=(FAM, 12, 'bold' if run_row else 'normal'),
+                               fill=HEAD if dark else GRAY, anchor='w')
+                bx = 300
+                if run_row and pc is not None:
+                    cv.create_rectangle(bx, y - 5, bx + 220, y + 5, fill=theme.ACC2, outline='')
+                    cv.create_rectangle(bx, y - 5, bx + 220 * min(pc, 100) / 100.0, y + 5, fill=theme.ACC, outline='')
+                    cv.create_text(bx + 232, y, text='%d %%' % pc, font=(FAM, 12, 'bold'), fill=theme.ACC, anchor='w')
+                else:
+                    cv.create_text(bx, y, text={'done': 'done', 'not started': 'waiting', 'skipped': 'skipped'}.get(
+                        state, state), font=(FAM, 11), fill=theme.OK if state == 'done' else GRAY, anchor='w')
+                cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=w - 600)
+            cv.configure(height=y + 30)
+        cv.bind('<Configure>', draw)
 
         def refresh():
             work = var['work'].get().strip()
             if st['busy'] or not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
-                note.set('no project in the working folder yet' if work else 'give the working folder')
+                st['rows'] = None
+                st['msg'] = 'No project in the working folder yet' if work else 'Give the working folder'
+                draw()
                 return
             st['busy'] = True
             note.set('reading ...')
@@ -538,15 +577,44 @@ def main(work=None):
             threading.Thread(target=job, daemon=True).start()
 
         def show(rows):
-            import time
             st['busy'] = False
-            tv.delete(*tv.get_children())
-            for stage, state, detail, pc in rows:
-                tv.insert('', 'end', text=stage, values=(state, '' if pc is None else pc, detail))
-            o = overall(rows)
-            bar['value'] = o or 0
-            pct.set('%s %%' % o if o is not None else '-- %')
-            note.set('updated %s' % time.strftime('%H:%M:%S'))
+            st['rows'] = rows
+            st['msg'] = 'No stages found (see easiermode status)'
+            note.set('updated %s' % time.strftime('%H:%M'))
+            draw()
+
+        def clock_show():
+            c = st['clock']
+            if c:
+                st['clock_text'] = c.text(time.time())
+                draw()
+
+        def clock_tick():
+            clock_show()
+            st['tick'] = root.after(20000, clock_tick) if st['clock'] else None
+
+        def clock_start():
+            st['clock'] = RunClock(time.time())
+            st['clock_text'] = ''
+            if st['tick'] is None:
+                st['tick'] = root.after(20000, clock_tick)
+            draw()
+
+        def clock_feed(line):
+            c = st['clock']
+            if c is None:
+                return False
+            hide = c.feed(line, time.time())
+            if hide or STEP_RE.match(line.strip()):
+                root.after(0, clock_show)
+            return hide
+
+        def clock_stop(code):
+            c = st['clock']
+            if c:
+                st['clock_text'] = c.finished(time.time(), code)
+            st['clock'] = None
+            draw()
 
         def tick():
             if st['follow']:
@@ -559,7 +627,7 @@ def main(work=None):
             if on and not was:
                 root.after(AUTO_REFRESH_S * 1000, tick)
             refresh()
-        return refresh, follow
+        return refresh, follow, clock_start, clock_feed, clock_stop
 
     # ---------------- Tools tab (first) ----------------
     from . import setup_gui
@@ -635,19 +703,19 @@ def main(work=None):
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
     feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
+    (proj_refresh, proj_follow, pclock_start, pclock_feed,
+     pclock_stop) = progress_panel(pbody)                       # ring + stages, above the commands
     bh, cc = card(pbody, 'Commands', expand=True)
     btn = ttk.Frame(bh)
     btn.pack(side='right')
     rrow = ttk.Frame(cc)
     rrow.pack(fill='x', pady=(0, 4))
     ttk.Label(rrow, text='Run it here:', style='Bold.TLabel').pack(side='left')
-    ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
-                         'Slurm job for the reconstruction.', style='Hint.TLabel').pack(side='right')
     rb = ttk.Frame(rrow)
     rb.pack(side='left', padx=8)
-    pclock_start, pclock_feed, pclock_stop = clock_line(cc)
-    out = dark_text(cc, 5)
-    proj_refresh, proj_follow = progress_panel(pbody, height=12)    # the project progress, at the bottom
+    ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
+                         'Slurm job for the reconstruction.', style='Hint.TLabel', wraplength=520).pack(side='right')
+    out = dark_text(cc, 10)
 
     def show_commands():
         v = values()
@@ -790,7 +858,7 @@ def main(work=None):
 
     pdry_btn = ttk.Button(rb, text='Dry-run', command=pdry)
     pdry_btn.pack(side='left')
-    prun_btn = ttk.Button(rb, text='Run', command=pgo, state='disabled')
+    prun_btn = ttk.Button(rb, text='Run', command=pgo, state='disabled', style='Accent.TButton')
     prun_btn.pack(side='left', padx=6)
     pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
     pstop_btn.pack(side='left')
@@ -827,6 +895,8 @@ def main(work=None):
     ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
     ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
+    (post_refresh, post_follow, qclock_start, qclock_feed,
+     qclock_stop) = progress_panel(qbody)                       # ring + stages, above the run card
     qh, cr = card(qbody, 'Run', expand=True)
     which = ttk.Frame(cr)
     which.pack(fill='x', pady=(0, 4))
@@ -839,9 +909,7 @@ def main(work=None):
     ttk.Entry(which, textvariable=var['p_ts'], width=40).pack(side='left')
     qb = ttk.Frame(qh)
     qb.pack(side='right')
-    qclock_start, qclock_feed, qclock_stop = clock_line(cr)
-    pout = dark_text(cr, 5)
-    post_refresh, post_follow = progress_panel(qbody, height=12)    # progress at the bottom of the tab
+    pout = dark_text(cr, 10)
     run = {'proc': None, 'dry': None}         # dry: (commands, work) of the last dry-run that ended well
 
     def pvals():
@@ -951,7 +1019,7 @@ def main(work=None):
     mk_btn.pack(side='left')
     dry_btn = ttk.Button(qb, text='Dry-run', command=dry)
     dry_btn.pack(side='left', padx=6)
-    run_btn = ttk.Button(qb, text='Run', command=go, state='disabled')
+    run_btn = ttk.Button(qb, text='Run', command=go, state='disabled', style='Accent.TButton')
     run_btn.pack(side='left')
     stop_btn = ttk.Button(qb, text='Stop', command=stop, state='disabled')
     stop_btn.pack(side='left', padx=6)
@@ -1001,7 +1069,7 @@ def main(work=None):
             post_refresh()
         elif i == 3:
             tomo_show()
-    nb.bind('<<NotebookTabChanged>>', tab_changed)
+    nb.bind('<<NotebookTabChanged>>', tab_changed, add='+')
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
         nb.select(1)                # set up already: start at Project (Tools stays the first tab)
     root.mainloop()

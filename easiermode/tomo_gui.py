@@ -69,8 +69,8 @@ def sort_key(how, metrics, choice):
 def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     """Add the tab. work_var: the Project/Post working folder (the start value). Returns on_show()."""
     body = page('Tomograms')
-    SMALL, BOLD = (FAM, 9), (FAM, 10, 'bold')
-    GRAY, RED, GREEN = '#6b7280', '#c62828', '#1a7f37'
+    SMALL, BOLD = (FAM, 10), (FAM, 11, 'bold')
+    GRAY, RED, GREEN = '#6B7A90', '#D64545', '#2E9E62'
     st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
           'vers': {}, 'compare': ''}
 
@@ -105,7 +105,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     obox.bind('<<ComboboxSelected>>', lambda e: show())
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
     count = tk.StringVar(value='')
-    tk.Label(row2, textvariable=count, font=BOLD, fg='#2f55d4', bg='white').pack(side='right')
+    tk.Label(row2, textvariable=count, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
     tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
                       'of it). Click a picture for a large view; there "Compare with" puts a second version beside '
                       'it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
@@ -209,7 +209,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         msg.set('')
         for i, (ts, path) in enumerate(items):
             f = tk.Frame(grid, bg='white', highlightthickness=3)
-            pic = tk.Label(f, text='...', width=CELL // 8, height=CELL // 18, bg='#eef0f3', cursor='hand2')
+            pic = tk.Label(f, text='...', width=CELL // 8, height=CELL // 18, bg='#EEF1F6', cursor='hand2')
             pic.pack()
             pic.bind('<Button-1>', lambda e, ts=ts: large(ts))
             tk.Label(f, text=ts, font=BOLD, bg='white').pack(anchor='w', padx=4)
@@ -217,7 +217,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                      wraplength=CELL, justify='left').pack(anchor='w', padx=4)
             others = tv.other_versions(st['vers'], ts, svar.get())
             if others:
-                tk.Label(f, text='also: ' + ' · '.join(others), font=SMALL, fg='#2f55d4', bg='white',
+                tk.Label(f, text='also: ' + ' · '.join(others), font=SMALL, fg='#4C7DF0', bg='white',
                          wraplength=CELL, justify='left').pack(anchor='w', padx=4)
             keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
             ttk.Checkbutton(f, text='keep', variable=keep, command=lambda ts=ts: toggled(ts)).pack(anchor='w',
@@ -395,7 +395,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         scale.set(zvar.get())
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
-        tk.Label(zrow, textvariable=ztext, width=10, fg='#2f55d4', bg='white').pack(side='left')
+        tk.Label(zrow, textvariable=ztext, width=10, fg='#4C7DF0', bg='white').pack(side='left')
         if not cmp_lab:
             tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
@@ -569,7 +569,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 path.set(q)
         ttk.Button(f, text='Browse...', command=pick).grid(row=7, column=3, pady=(8, 0))
         info = tk.StringVar(value='')
-        tk.Label(f, textvariable=info, font=SMALL, fg='#2f55d4', bg='white', justify='left').grid(
+        tk.Label(f, textvariable=info, font=SMALL, fg='#4C7DF0', bg='white', justify='left').grid(
             row=8, column=0, columnspan=4, sticky='w', pady=(8, 0))
 
         def numbers():
