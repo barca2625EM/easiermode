@@ -1,0 +1,309 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""SerialEM maps (grid and lamella montages) as one stitched picture, without IMOD.
+
+A SerialEM montage is an MRC file whose sections are the pieces, and its .mdoc says where each piece goes:
+PieceCoordinates (where the stage meant it), AlignedPieceCoords and AlignedPieceCoordsVS (where SerialEM placed it
+after matching the overlaps; VS is the one SerialEM shows). A file can hold several montages ("sections"), e.g. one
+per lamella in a polygon map: the third number of the coordinates says which. Only reads: the map files are never
+changed.
+
+  maps(folder)        the montage maps in a folder: [(file, number of montages)]
+  pieces(mdoc)        {montage: [(piece z, x, y)]}, from the best coordinates the mdoc has
+  stitch(mrc, ...)    one montage as a picture (uint8, y up as SerialEM and 3dmod show it), binned to max_size
+  sections(mrc)       what a file holds: its montages, or (any other .mrc, e.g. a single view image) its slices
+  picture(mrc, n)     montage n stitched, or slice n of a file that is not a montage
+"""
+
+import os
+import re
+
+KEYS = ('AlignedPieceCoordsVS', 'AlignedPieceCoords', 'PieceCoordinates')
+
+
+def read_mdoc(path):
+    """(header {key: value}, [(kind, number, {key: value})]) of a SerialEM .mdoc; kind is 'ZValue' or
+    'MontSection'. Values are strings; a key that repeats keeps the last one."""
+    head, blocks, cur = {}, [], None
+    with open(path, errors='replace') as fh:
+        for line in fh:
+            line = line.strip()
+            m = re.match(r'^\[(ZValue|MontSection)\s*=\s*(\d+)\]', line)
+            if m:
+                cur = {}
+                blocks.append((m.group(1), int(m.group(2)), cur))
+                continue
+            if line.startswith('[') or '=' not in line:
+                continue
+            k, v = (s.strip() for s in line.split('=', 1))
+            (cur if cur is not None else head)[k] = v
+    return head, blocks
+
+
+def is_montage(mrc):
+    """True for a SerialEM montage (its .mdoc says Montage = 1)."""
+    p = mrc + '.mdoc'
+    if not os.path.isfile(p):
+        return False
+    try:
+        with open(p, errors='replace') as fh:
+            for i, line in enumerate(fh):
+                if line.replace(' ', '').startswith('Montage=1'):
+                    return True
+                if line.startswith('[ZValue') or i > 40:
+                    return False
+    except OSError:
+        return False
+    return False
+
+
+def maps(folder):
+    """[(file, number of montages)] of the montage maps directly in folder (one listing; the .mdoc of each map is
+    read, nothing else)."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        p = os.path.join(folder, n)
+        if n.endswith('.mrc') and n + '.mdoc' in names and is_montage(p):
+            try:
+                out.append((p, len(pieces(p + '.mdoc'))))
+            except (OSError, ValueError):
+                continue
+    return out
+
+
+def pieces(mdoc, which=None):
+    """{montage number: [(piece z, x, y)]} from the mdoc of a montage. which: one of KEYS, or None for the best
+    the mdoc has (AlignedPieceCoordsVS, then AlignedPieceCoords, then PieceCoordinates)."""
+    _, blocks = read_mdoc(mdoc)
+    zs = [(n, b) for kind, n, b in blocks if kind == 'ZValue' and 'PieceCoordinates' in b]
+    if not zs:
+        raise ValueError('%s has no PieceCoordinates: not a montage' % mdoc)
+    key = which or next((k for k in KEYS if all(k in b for _, b in zs)), 'PieceCoordinates')
+    out = {}
+    for n, b in zs:
+        x, y, sec = (int(float(v)) for v in b[key].split()[:3])
+        out.setdefault(sec, []).append((n, x, y))
+    return out
+
+
+def stage_info(mdoc):
+    """{montage number: (stage x, stage y, pixel size in A)} from the [MontSection] blocks (or the first piece)."""
+    head, blocks = read_mdoc(mdoc)
+    out = {}
+    for kind, n, b in blocks:
+        if kind == 'MontSection' and 'StagePosition' in b:
+            sx, sy = (float(v) for v in b['StagePosition'].split()[:2])
+            out[n] = (sx, sy, float(b.get('PixelSpacing', head.get('PixelSpacing', 0)) or 0))
+    return out
+
+
+def _bin(a, b):
+    if b <= 1:
+        return a.astype('float32')
+    h, w = a.shape[0] // b, a.shape[1] // b
+    return a[:h * b, :w * b].astype('float32').reshape(h, b, w, b).mean(axis=(1, 3))
+
+
+def stitch(mrc, section=0, max_size=3000, which=None, raw=False):
+    """One montage of a SerialEM map file as a picture: the pieces at their coordinates (SerialEM's aligned ones
+    when the mdoc has them), the overlaps blended smoothly, binned so the longest side is at most max_size.
+    Returns (picture, binning): picture is uint8 (1-99.8 % contrast of the covered area; 0 where no piece is), rows
+    from the top as SerialEM shows the map (MRC y up); raw=True gives the float32 sum instead (same rows)."""
+    import numpy as np
+    import mrcfile
+    pcs = pieces(mrc + '.mdoc', which).get(section)
+    if not pcs:
+        raise ValueError('%s has no montage %d' % (mrc, section))
+    with mrcfile.mmap(mrc, permissive=True, mode='r') as m:
+        d = m.data
+        if d.ndim == 2:
+            d = d[None]
+        ph, pw = d.shape[1], d.shape[2]
+        x0, y0 = min(x for _, x, _ in pcs), min(y for _, _, y in pcs)
+        W, H = max(x for _, x, _ in pcs) - x0 + pw, max(y for _, _, y in pcs) - y0 + ph
+        b = max(1, -(-max(W, H) // max(1, int(max_size))))
+        bh, bw = ph // b, pw // b
+        acc = np.zeros((H // b + 2, W // b + 2), np.float32)
+        wsum = np.zeros_like(acc)
+        ramp = lambda n: np.minimum(np.arange(1, n + 1), np.arange(n, 0, -1)).astype(np.float32)
+        wpc = np.minimum(np.outer(ramp(bh), ramp(bw)) / (0.08 * max(bh, bw)) ** 2, 1.0) + 1e-4
+        for z, x, y in pcs:
+            if z >= d.shape[0]:
+                continue
+            p = _bin(np.asarray(d[z]), b)
+            r, c = (y - y0) // b, (x - x0) // b
+            acc[r:r + bh, c:c + bw] += p * wpc
+            wsum[r:r + bh, c:c + bw] += wpc
+    img = np.where(wsum > 0, acc / np.maximum(wsum, 1e-6), 0)[:H // b, :W // b][::-1]
+    if raw:
+        return img, b
+    cov = (wsum[:H // b, :W // b] > 0)[::-1]
+    lo, hi = np.percentile(img[cov], (1, 99.8)) if cov.any() else (0, 1)
+    out = (np.clip((img - lo) / max(hi - lo, 1e-6), 0, 1) * 254 + 1).astype(np.uint8)
+    out[~cov] = 0
+    return out, b
+
+
+def sections(mrc):
+    """(kind, [numbers]) of what can be shown from a file: ('montage', montage numbers) for a SerialEM montage,
+    else ('slice', 0 .. nz-1) (a single image, a stack)."""
+    if is_montage(mrc):
+        return 'montage', sorted(pieces(mrc + '.mdoc'))
+    import mrcfile
+    with mrcfile.mmap(mrc, permissive=True, mode='r') as m:
+        nz = 1 if m.data.ndim == 2 else m.data.shape[0]
+    return 'slice', list(range(nz))
+
+
+def picture(mrc, n=0, max_size=3000, raw=False):
+    """Montage n of a SerialEM montage (stitch()), or slice n of any other .mrc, binned to max_size, rows from the
+    top as SerialEM shows it. Returns (picture, binning) as stitch() does."""
+    if is_montage(mrc):
+        return stitch(mrc, n, max_size, raw=raw)
+    import numpy as np
+    import mrcfile
+    with mrcfile.mmap(mrc, permissive=True, mode='r') as m:
+        d = m.data if m.data.ndim == 3 else m.data[None]
+        a = np.asarray(d[max(0, min(d.shape[0] - 1, int(n)))])
+    b = max(1, -(-max(a.shape) // max(1, int(max_size))))
+    img = _bin(a, b)[::-1]
+    if raw:
+        return np.where(img == 0, 1e-3, img), b          # 0 means "no piece" in a montage: keep real zeros
+    lo, hi = np.percentile(img, (1, 99.8))
+    return (np.clip((img - lo) / max(hi - lo, 1e-6), 0, 1) * 254 + 1).astype(np.uint8), b
+
+
+# ---------------- where the tilt series are ----------------
+
+def read_nav(path):
+    """The items of a SerialEM navigator file (.nav, autodoc format): [{key: value}], '_item' = the item's label."""
+    items, cur = [], None
+    with open(path, errors='replace') as fh:
+        for line in fh:
+            line = line.strip()
+            m = re.match(r'^\[Item\s*=\s*(.*)\]$', line)
+            if m:
+                cur = {'_item': m.group(1)}
+                items.append(cur)
+            elif cur is not None and '=' in line:
+                k, v = (s.strip() for s in line.split('=', 1))
+                cur[k] = v
+    return items
+
+
+def nav_maps(folder):
+    """{(map file name, montage number): navigator item} of the maps in the .nav files of folder (the file names
+    only: SerialEM saves Windows paths such as X:\\DoseFractions\\...\\poly_map.mrc)."""
+    out = {}
+    try:
+        navs = sorted(n for n in os.listdir(folder) if n.endswith('.nav'))
+    except OSError:
+        return out
+    for n in navs:
+        try:
+            items = read_nav(os.path.join(folder, n))
+        except OSError:
+            continue
+        for it in items:
+            if it.get('Type') == '2' and it.get('MapFile') and it.get('MapScaleMat'):
+                name = re.split(r'[\\\\/]', it['MapFile'])[-1]
+                out[(name, int(it.get('MapSection', 0) or 0))] = it
+    return out
+
+
+def stage_to_map(item, sx, sy):
+    """Stage position (um) -> map pixel (x, y) in the map file's own frame (the frame of PieceCoordinates: y up),
+    with the navigator item of the map. MapScaleMat about the map's StageXYZ, at the middle of MapWidthHeight, gives
+    SerialEM's image coordinates, whose y runs DOWN from the top of the map; the file frame has y up, so y is
+    turned over. (Checked: a navigator point's PieceOn, the piece in file order, plus its XYinPc gives the same
+    pixel.)"""
+    m = [float(v) for v in item['MapScaleMat'].split()]
+    cx, cy = (float(v) for v in item['StageXYZ'].split()[:2])
+    w, h = (float(v) for v in item['MapWidthHeight'].split()[:2])
+    dx, dy = sx - cx, sy - cy
+    return m[0] * dx + m[1] * dy + w / 2.0, h / 2.0 - (m[2] * dx + m[3] * dy)
+
+
+def frame(mrc, n=0, which=None):
+    """(x0, y0, width, height) in the map file's frame of what picture(mrc, n) shows (before binning)."""
+    if not is_montage(mrc):
+        import mrcfile
+        with mrcfile.mmap(mrc, permissive=True, mode='r') as m:
+            return 0, 0, m.data.shape[-1], m.data.shape[-2]
+    pcs = pieces(mrc + '.mdoc', which).get(n) or []
+    head, _ = read_mdoc(mrc + '.mdoc')
+    pw, ph = (int(v) for v in head['ImageSize'].split()[:2])
+    x0, y0 = min(x for _, x, _ in pcs), min(y for _, _, y in pcs)
+    return x0, y0, max(x for _, x, _ in pcs) - x0 + pw, max(y for _, _, y in pcs) - y0 + ph
+
+
+def to_picture(mx, my, frm, b):
+    """Map pixel (frame of the file, y up) -> (column, row) in the picture of picture() (binned b, rows from the
+    top)."""
+    x0, y0, w, h = frm
+    return (mx - x0) / float(b), (y0 + h - my) / float(b)
+
+
+def targets(folder):
+    """{tilt series: (stage x, stage y)} of the tilt series in folder. PACEtomo's <name>_tgts.txt files give each
+    target's stage position (tsfile, stageX, stageY); tilt series without one get the StagePosition of their
+    least tilted image from their .mdoc (exact for the first target; others are off by their image shift)."""
+    out = {}
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for n in names:
+        if not n.endswith('_tgts.txt'):
+            continue
+        cur = {}
+        try:
+            lines = open(os.path.join(folder, n), errors='replace').read().splitlines() + ['_tgt = end']
+        except OSError:
+            continue
+        for line in lines:
+            if '=' not in line:
+                continue
+            k, v = (s.strip() for s in line.split('=', 1))
+            if k == '_tgt':
+                if cur.get('tsfile') and 'stageX' in cur and 'stageY' in cur:
+                    out[cur['tsfile'][:-4] if cur['tsfile'].endswith('.mrc') else cur['tsfile']] = (
+                        float(cur['stageX']), float(cur['stageY']))
+                cur = {}
+            else:
+                cur[k] = v
+    for n in names:                                      # tilt series not in a targets file: their mdoc
+        if not n.endswith('.mrc.mdoc') or n[:-9] in out or n[:-9].endswith('_unsorted'):
+            continue
+        if not re.search(r'_ts_\d+$', n[:-9]):
+            continue
+        try:
+            _, blocks = read_mdoc(os.path.join(folder, n))
+            zs = [b for kind, _, b in blocks if kind == 'ZValue' and 'StagePosition' in b and 'TiltAngle' in b]
+            b0 = min(zs, key=lambda b: abs(float(b['TiltAngle'])))
+            out[n[:-9]] = tuple(float(v) for v in b0['StagePosition'].split()[:2])
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def on_map(mrc, n, folder=None, nav=None, tgts=None, b=1):
+    """[(tilt series, column, row)] of the tilt series that fall on montage n of map mrc, in picture() pixels
+    (binned b). Needs the map in a .nav file of its folder; [] if it is not there."""
+    folder = folder or os.path.dirname(mrc)
+    nav = nav_maps(folder) if nav is None else nav
+    it = nav.get((os.path.basename(mrc), n))
+    if not it:
+        return []
+    tgts = targets(folder) if tgts is None else tgts
+    frm = frame(mrc, n)
+    out = []
+    for ts, (sx, sy) in sorted(tgts.items()):
+        c, r = to_picture(*stage_to_map(it, sx, sy), frm=frm, b=b)
+        if 0 <= c < frm[2] / float(b) and 0 <= r < frm[3] / float(b):
+            out.append((ts, c, r))
+    return out

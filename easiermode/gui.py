@@ -1081,17 +1081,30 @@ def main(work=None):
         load_existing()
 
     # ---------------- Tomograms tab ----------------
-    from . import tomo_gui
+    # ---------------- Maps tab (before Tomograms: a map leads to its tomograms) ----------------
+    from . import map_gui, tomo_gui
+    maps_show = map_gui.build_tab(root, nb, tk, ttk, filedialog, messagebox, FAM,
+                                  src=lambda: map_gui.project_src(var['work'].get().strip()),
+                                  on_ts=lambda ts: tomo_show.open_ts(ts), have=lambda: tomo_show.names())
     tomo_show = tomo_gui.build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, var['work'])
 
+    def goto_maps(path):
+        for t in nb.tabs():
+            if nb.tab(t, 'text') == 'Maps':
+                nb.select(t)
+        maps_show(path)
+    tomo_show.goto_maps = goto_maps
+
     def tab_changed(e):
-        i = nb.index('current')
-        if i == 1:
+        name = nb.tab(nb.select(), 'text')
+        if name == 'Project':
             proj_refresh()
-        elif i == 2:
+        elif name == 'Post':
             on_post_tab()
             post_refresh()
-        elif i == 3:
+        elif name == 'Maps':
+            maps_show()
+        elif name == 'Tomograms':
             tomo_show()
     nb.bind('<<NotebookTabChanged>>', tab_changed, add='+')
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):

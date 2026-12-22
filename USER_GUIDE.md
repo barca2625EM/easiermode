@@ -486,6 +486,20 @@ MOVES the files of excluded tilt series, or a whole `denoised_*/` version you co
 `<work>/_excluded/` (it shows what and how many GB first; "Put everything back" undoes it). Delete `_excluded/`
 by hand only when you are sure.
 
+The Maps tab (before Tomograms) shows the SerialEM maps of the raw dataset folder (`project.src`; or type any
+folder, or "Open a file..." for one `.mrc`): the grid map (`full.mrc`) and the lamella maps (`poly_map.mrc`, one
+montage per lamella) stitched as SerialEM shows them, without IMOD. With the navigator (`.nav`) in that folder,
+each tilt series is a circle where it was taken (from PACEtomo's `*_tgts.txt`, else from the least tilted image
+of its `.mdoc`): green = the project has a tomogram of it, yellow = not yet. Click a circle or a name in the list
+to find it; double-click (or "Open in Tomograms") opens its tomogram in the Tomograms tab. Mouse wheel zooms, drag
+moves, "Save PNG..." writes what is shown (with the circles when "Tilt series" is ticked), e.g. for a figure.
+The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
+
+Only want to look, without the tools (another lab, a laptop)? `bash scripts/easy_install.sh --viewer-only`
+installs just the easiermode env; then `easiermode view <working folder or raw folder>` opens the Maps and
+Tomograms tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the Tomograms tab
+writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder).
+
 **4i. If a run stopped before the end** (time limit, node failure, Ctrl+C, closed terminal, an error).
 Every run writes one line per stage to `<work>/easiermode_progress.log` (START / DONE / STOP / FAIL), so where it
 stopped is known. Look first:

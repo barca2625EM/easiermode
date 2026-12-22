@@ -100,3 +100,6 @@ Plain one-line explanations for cryo-ET people who are new to programming. Add n
 - **IceCream (`denoise.method: icecream`)**: a network trained on THIS dataset from the half tomograms and the tilt angles; it removes noise and also fills in the missing wedge (less stretching along z). Slower to train than cryoCARE (hours) and it smooths away some fine detail
 - **half tomograms (odd/even)**: two tomograms made from the odd and from the even movie frames of every tilt; same sample, independent noise; used for noise2noise training and for measuring resolution (FRC)
 - **FRC (Fourier ring correlation)**: how well the two half tomograms agree at each spatial frequency; where it drops, the data holds no more detail (e.g. about 35 A for thick lamellae)
+- **montage (SerialEM map)**: a large map made of many overlapping camera images (pieces); the `.mdoc` next to the `.mrc` says where each piece goes, and the Maps tab puts them together (stitches them) like SerialEM shows them
+- **navigator (`.nav`)**: SerialEM's list of maps and points; for each map it stores where it is on the stage and how stage positions turn into map pixels, which is how the Maps tab knows where each tilt series was taken
+- **PACEtomo targets (`*_tgts.txt`)**: the file PACEtomo writes per lamella with the stage position of each tilt series (target) it collected

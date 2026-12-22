@@ -1,0 +1,509 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""The Maps tab of easiermode gui (and easiermode view / easiermode maps): SerialEM maps (grid and lamella montages)
+stitched, without IMOD, with the tilt series drawn where they were taken.
+
+build(...) puts the viewer into a frame (the Maps tab); open_window(...) puts it into a window of its own. Give the
+folder where SerialEM wrote the maps (the raw dataset folder: project.src of easiermode.yaml) or one .mrc file (its
+folder is listed and the file is shown; a file that is not a montage, e.g. a single view image, shows its slices).
+Pick a map and, for a file with several montages (a polygon map: one per lamella), which one.
+
+Tilt series: their stage positions (PACEtomo's *_tgts.txt, else the least tilted image of their .mdoc) are put on
+the map with the map's navigator item (.nav in the same folder). Click a marker or a name in the list to select it;
+double-click (or "Open in Tomograms") opens its tomogram, when the project has one.
+
+Mouse wheel: zoom; drag: move; double-click on the map: whole map; the sliders set the contrast; "Save PNG..."
+writes what is shown (with the markers when they are on). The map files are only read.
+"""
+
+import os
+import threading
+
+from . import mapview as mv
+
+VIEW_W, VIEW_H = 820, 560
+MAX_SIZE = 4096          # stitched maps are binned to this longest side (enough to zoom in a few times)
+HAVE, NOT = '#3BB273', '#F2C14E'     # marker colours: tomogram in the project / not (yet)
+PICK = '#FF5A5A'
+
+
+def project_src(work):
+    """The raw dataset folder of a project (project.src of <work>/easiermode.yaml), '' if none."""
+    y = os.path.join(os.path.expanduser(work or ''), 'easiermode.yaml')
+    if not work or not os.path.isfile(y):
+        return ''
+    try:
+        import yaml
+        with open(y) as fh:
+            return str(((yaml.safe_load(fh) or {}).get('project') or {}).get('src') or '')
+    except Exception:
+        return ''
+
+
+def match(ts, names):
+    """The tomogram of names for tilt series ts (same name), or None."""
+    return ts if ts in names else None
+
+
+def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None, bg='white',
+          close=None):
+    """The viewer in frame parent. on_ts(ts): open that tilt series' tomogram (True if it did); have(): the tilt
+    series names the project has tomograms of (green markers). close: a Close button calls it (a window).
+    Returns open_path(path): show a folder or a .mrc file (looks at once)."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    GRAY = '#6B7A90'
+    st = {'maps': [], 'want': '', 'img': None, 'sample': None, 'gen': 0, 'cache': {}, 'photo': None,
+          'zoom': 1.0, 'u': 0.5, 'v': 0.5, 'marks': [], 'pick': None, 'navs': {}, 'view': None}
+
+    row = tk.Frame(parent, bg=bg)
+    row.pack(fill='x', pady=(0, 4))
+    tk.Label(row, text='Folder', bg=bg).pack(side='left')
+    fvar = tk.StringVar(value='')
+    fbox = ttk.Entry(row, textvariable=fvar, width=60)
+    fbox.pack(side='left', padx=6, fill='x', expand=True)
+    fbox.bind('<Return>', lambda e: scan())
+
+    def browse():
+        d = filedialog.askdirectory(parent=parent, initialdir=fvar.get() or os.path.expanduser('~'))
+        if d:
+            fvar.set(d)
+            scan()
+    ttk.Button(row, text='Browse...', command=browse).pack(side='left')
+
+    def open_file():
+        f = filedialog.askopenfilename(parent=parent, initialdir=fvar.get() or os.path.expanduser('~'),
+                                       filetypes=[('MRC', '*.mrc *.st *.map'), ('all', '*')])
+        if f:
+            open_path(f)
+    ttk.Button(row, text='Open a file...', command=open_file).pack(side='left', padx=(6, 0))
+    ttk.Button(row, text='Look', command=lambda: scan()).pack(side='left', padx=(6, 0))
+
+    row2 = tk.Frame(parent, bg=bg)
+    row2.pack(fill='x', pady=4)
+    tk.Label(row2, text='Map', bg=bg).pack(side='left')
+    mvar = tk.StringVar(value='')
+    mbox = ttk.Combobox(row2, textvariable=mvar, state='readonly', width=36)
+    mbox.pack(side='left', padx=(6, 16))
+    slab = tk.StringVar(value='Montage')
+    tk.Label(row2, textvariable=slab, bg=bg).pack(side='left')
+    svar = tk.StringVar(value='')
+    sbox = ttk.Combobox(row2, textvariable=svar, state='readonly', width=6)
+    sbox.pack(side='left', padx=6)
+    ttk.Button(row2, text='<', width=3, command=lambda: step(-1)).pack(side='left')
+    ttk.Button(row2, text='>', width=3, command=lambda: step(1)).pack(side='left', padx=(4, 0))
+    marks_on = tk.BooleanVar(value=True)
+    ttk.Checkbutton(row2, text='Tilt series', variable=marks_on, command=lambda: redraw()).pack(side='left',
+                                                                                                 padx=(16, 0))
+    names_on = tk.BooleanVar(value=True)
+    ttk.Checkbutton(row2, text='names', variable=names_on, command=lambda: redraw()).pack(side='left', padx=(6, 0))
+    info = tk.StringVar(value='')
+    tk.Label(row2, textvariable=info, font=(FAM, 10), fg=GRAY, bg=bg).pack(side='left', padx=12)
+
+    mid = tk.Frame(parent, bg=bg)
+    mid.pack(fill='both', expand=True, pady=4)
+    cv = tk.Canvas(mid, width=VIEW_W, height=VIEW_H, bg='black', highlightthickness=0, cursor='fleur')
+    cv.pack(side='left', fill='both', expand=True)
+    side = tk.Frame(mid, bg=bg)
+    side.pack(side='left', fill='y', padx=(8, 0))
+    lab = tk.StringVar(value='Tilt series on this map')
+    tk.Label(side, textvariable=lab, font=(FAM, 10, 'bold'), bg=bg).pack(anchor='w')
+    lst = tk.Listbox(side, width=22, height=18, exportselection=False, activestyle='none')
+    lst.pack(fill='y', expand=True, pady=(2, 4))
+    opn = ttk.Button(side, text='Open in Tomograms', command=lambda: open_pick())
+    opn.pack(fill='x')
+    if on_ts is None:
+        opn.state(['disabled'])
+    tk.Label(side, text='green: has a tomogram\nyellow: no tomogram yet', font=(FAM, 9), fg=GRAY, bg=bg,
+             justify='left').pack(anchor='w', pady=(4, 0))
+
+    row3 = tk.Frame(parent, bg=bg)
+    row3.pack(fill='x', pady=(4, 0))
+    tk.Label(row3, text='Contrast  dark', bg=bg).pack(side='left')
+    lo = tk.DoubleVar(value=1.0)
+    hi = tk.DoubleVar(value=99.8)
+    ttk.Scale(row3, from_=0, to=60, variable=lo, command=lambda v: redraw()).pack(side='left', padx=6)
+    tk.Label(row3, text='bright', bg=bg).pack(side='left')
+    ttk.Scale(row3, from_=40, to=100, variable=hi, command=lambda v: redraw()).pack(side='left', padx=6)
+    ttk.Button(row3, text='Auto', command=lambda: (lo.set(1.0), hi.set(99.8), redraw())).pack(side='left', padx=6)
+    ttk.Button(row3, text='Save PNG...', command=lambda: save_png()).pack(side='left', padx=6)
+    if close:
+        ttk.Button(row3, text='Close', command=close).pack(side='left', padx=6)
+    tk.Label(row3, text='wheel: zoom   drag: move   double-click: whole map / open a tilt series', font=(FAM, 10),
+             fg=GRAY, bg=bg).pack(side='left', padx=12)
+
+    def alive():
+        try:
+            return bool(parent.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def message(text):
+        cv.delete('all')
+        cv.create_text(max(cv.winfo_width(), VIEW_W) // 2, max(cv.winfo_height(), VIEW_H) // 2, text=text,
+                       fill='white', font=(FAM, 12), width=VIEW_W - 80)
+
+    def open_path(path):
+        path = os.path.abspath(os.path.expanduser(path)) if path else ''
+        fvar.set(path)
+        scan()
+
+    def scan():
+        d = os.path.expanduser(fvar.get().strip())
+        if not d:
+            message('Give the folder where SerialEM wrote the maps (the raw dataset folder), then "Look"; or '
+                    '"Open a file..." for one map or image.')
+            return
+        if os.path.isfile(d):                            # a file path: list its folder, show this file
+            st['want'], d = os.path.abspath(d), os.path.dirname(os.path.abspath(d))
+            fvar.set(d)
+        message('looking for SerialEM maps in %s ...' % d)
+
+        def job():
+            found = mv.maps(d) if d else []
+            if d not in st['navs']:                       # navigator and targets: read once per folder
+                try:
+                    st['navs'][d] = (mv.nav_maps(d), mv.targets(d))
+                except Exception:
+                    st['navs'][d] = ({}, {})
+            root.after(0, scanned, d, found)
+        threading.Thread(target=job, daemon=True).start()
+
+    def scanned(d, found):
+        if not alive():
+            return
+        st['folder'] = d
+        want = st.pop('want', '')
+        st['want'] = ''
+        if want and want not in [p for p, _ in found]:       # a file that is not a montage: shown by itself
+            try:
+                found = [(want, len(mv.sections(want)[1]))] + found
+            except Exception as e:
+                message('cannot read %s: %s' % (want, e))
+                return
+        st['maps'] = found
+        mbox['values'] = ['%s  (%d %s)' % (os.path.basename(p), n, ('montage' if mv.is_montage(p) else 'slice') +
+                                           ('' if n == 1 else 's')) for p, n in found]
+        if not found:
+            mvar.set('')
+            sbox['values'] = []
+            set_marks([])
+            message('No SerialEM montage maps (a .mrc with its .mdoc saying Montage = 1) in\n%s' % d)
+            return
+        nav = st['navs'].get(d, ({}, {}))[0]
+        known = [j for j, (p, _) in enumerate(found) if any(k[0] == os.path.basename(p) for k in nav)]
+        i = [p for p, _ in found].index(want) if want in [p for p, _ in found] else (known or [0])[0]
+        mbox.current(i)                                   # first a map the navigator knows (with tilt series)
+        pick()
+
+    def current():
+        i = mbox.current()
+        return st['maps'][i] if 0 <= i < len(st['maps']) else (None, 0)
+
+    def pick(*a):
+        p, n = current()
+        if not p:
+            return
+        kind, secs = mv.sections(p)
+        slab.set('Montage' if kind == 'montage' else 'Slice')
+        sbox['values'] = [str(s + 1) for s in secs]
+        svar.set(sbox['values'][0])
+        load()
+    mbox.bind('<<ComboboxSelected>>', pick)
+    sbox.bind('<<ComboboxSelected>>', lambda e: load())
+
+    def step(d):
+        vals = list(sbox['values'])
+        if svar.get() in vals:
+            i = vals.index(svar.get()) + d
+            if 0 <= i < len(vals):
+                svar.set(vals[i])
+                load()
+
+    def load():
+        p, n = current()
+        if not p or not svar.get():
+            return
+        sec = int(svar.get()) - 1
+        st['gen'] += 1
+        gen = st['gen']
+        key = (p, sec, os.path.getmtime(p))
+        if key in st['cache']:
+            show(gen, p, sec, *st['cache'][key])
+            return
+        message('reading %s, %s %d ...' % (os.path.basename(p), slab.get().lower(), sec + 1))
+        nav, tgts = st['navs'].get(st.get('folder'), ({}, {}))
+
+        def job():
+            try:
+                img, b = mv.picture(p, sec, max_size=MAX_SIZE, raw=True)
+            except Exception as e:
+                root.after(0, lambda: alive() and message('cannot read %s: %s' % (p, e)))
+                return
+            try:
+                marks = mv.on_map(p, sec, nav=nav, tgts=tgts, b=b) if nav and tgts else []
+            except Exception:
+                marks = []
+            root.after(0, done, gen, key, p, sec, img, b, marks)
+        threading.Thread(target=job, daemon=True).start()
+
+    def done(gen, key, p, sec, img, b, marks):
+        if not alive():
+            return
+        st['cache'] = {key: (img, b, marks)}           # one map in memory (up to about 70 MB)
+        show(gen, p, sec, img, b, marks)
+
+    def show(gen, p, sec, img, b, marks):
+        if gen != st['gen']:
+            return
+        st['img'] = img
+        cov = img[::4, ::4]
+        st['sample'] = np.sort(cov[cov != 0].ravel()) if (cov != 0).any() else np.array([0.0, 1.0])
+        st.update(zoom=1.0, u=0.5, v=0.5)
+        px = mv.stage_info(p + '.mdoc').get(sec, (0, 0, 0))[2] if mv.is_montage(p) else 0
+        h, w = img.shape
+        info.set('%d x %d px shown (binned %d)%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else ''))
+        set_marks(marks)
+        redraw()
+
+    # ---- tilt series markers and list ----
+    def colour(ts):
+        try:
+            names = set(have() if have else ())
+        except Exception:
+            names = set()
+        return HAVE if match(ts, names) else NOT
+
+    def set_marks(marks):
+        st['marks'], st['pick'] = marks, None
+        lst.delete(0, 'end')
+        for i, (ts, _, _) in enumerate(marks):
+            lst.insert('end', ts)
+            lst.itemconfigure(i, foreground='#2E7D4F' if colour(ts) == HAVE else '#1F2A44')
+        p, _ = current()
+        if marks:
+            lab.set('Tilt series on this map: %d' % len(marks))
+        elif p and not st['navs'].get(st.get('folder'), ({}, {}))[0]:
+            lab.set('No navigator (.nav) here:\nno tilt series positions')
+        else:
+            lab.set('No tilt series on this map')
+
+    def select(ts, centre=False):
+        st['pick'] = ts
+        names = [t for t, _, _ in st['marks']]
+        if ts in names:
+            i = names.index(ts)
+            lst.selection_clear(0, 'end')
+            lst.selection_set(i)
+            lst.see(i)
+            if centre and st['img'] is not None:
+                _, c, r = st['marks'][i]
+                H, W = st['img'].shape
+                st.update(zoom=max(st['zoom'], 4.0), u=c / float(W), v=r / float(H))
+        redraw()
+
+    def open_pick():
+        ts = st['pick']
+        if not ts or on_ts is None:
+            return
+        if not on_ts(ts):
+            info.set('%s: no tomogram of it in the project (open the project in the Tomograms tab first)' % ts)
+
+    lst.bind('<<ListboxSelect>>', lambda e: lst.curselection() and select(lst.get(lst.curselection()[0]), True))
+    lst.bind('<Double-Button-1>', lambda e: open_pick())
+
+    def picture(width, height):
+        """What the canvas shows: the part of the map at the current zoom, fitted into width x height. Keeps
+        st['view'] = (x0, y0, cw, ch, k) to put the markers on it."""
+        img = st['img']
+        H, W = img.shape
+        z = st['zoom']
+        u = min(max(st['u'], 0.5 / z), 1 - 0.5 / z)
+        v = min(max(st['v'], 0.5 / z), 1 - 0.5 / z)
+        st['u'], st['v'] = u, v
+        cw, ch = max(2, int(W / z)), max(2, int(H / z))
+        x0 = min(max(0, int(u * W - cw / 2)), W - cw)
+        y0 = min(max(0, int(v * H - ch / 2)), H - ch)
+        crop = img[y0:y0 + ch, x0:x0 + cw]
+        l, h = levels()
+        g = (np.clip((crop - l) / (h - l), 0, 1) * 255).astype(np.uint8)
+        g[crop == 0] = 0
+        k = min(width / float(cw), height / float(ch))
+        st['view'] = (x0, y0, cw, ch, k)
+        return Image.fromarray(g).resize((max(1, int(cw * k)), max(1, int(ch * k))),
+                                         Image.BILINEAR if k > 1 else Image.LANCZOS)
+
+    def levels():
+        s = st['sample']
+        a, z = sorted((lo.get(), hi.get()))
+        q = lambda pc: float(s[min(len(s) - 1, max(0, int(pc / 100.0 * (len(s) - 1))))])
+        l, h = q(a), q(z)
+        return l, h if h > l else l + 1
+
+    def placed(ox, oy):
+        """[(ts, x, y)] of the markers inside the shown part, in the coordinates of the shown picture + (ox, oy)."""
+        x0, y0, cw, ch, k = st['view']
+        return [(ts, ox + (c - x0) * k, oy + (r - y0) * k) for ts, c, r in st['marks']
+                if x0 <= c <= x0 + cw and y0 <= r <= y0 + ch]
+
+    def redraw():
+        if st['img'] is None:
+            return
+        w, h = max(cv.winfo_width(), 200), max(cv.winfo_height(), 200)
+        im = picture(w, h)
+        st['photo'] = tk.PhotoImage(data=b'P5 %d %d 255\n' % im.size + im.tobytes(), format='PPM')
+        cv.delete('all')
+        cv.create_image(w // 2, h // 2, image=st['photo'])
+        if marks_on.get():
+            ox, oy = w // 2 - im.size[0] // 2, h // 2 - im.size[1] // 2
+            boxes = []                                    # names drawn so far: a name that would cover one is left out
+            pts = placed(ox, oy)
+            pts.sort(key=lambda m: m[0] != st['pick'])     # the picked one first: its name is always shown
+            for ts, x, y in pts:
+                c = PICK if ts == st['pick'] else colour(ts)
+                r = 9 if ts == st['pick'] else 6
+                cv.create_oval(x - r, y - r, x + r, y + r, outline=c, width=2, tags=('mark', 'ts=' + ts))
+                if names_on.get() or ts == st['pick']:
+                    b = (x + r + 3, y - 7, x + r + 3 + 7 * len(ts), y + 7)
+                    if ts == st['pick'] or not any(b[0] < q[2] and q[0] < b[2] and b[1] < q[3] and q[1] < b[3]
+                                                   for q in boxes):
+                        boxes.append(b)
+                        cv.create_text(x + r + 3, y, text=ts, fill=c, anchor='w', font=(FAM, 9, 'bold'),
+                                       tags=('mark', 'ts=' + ts))
+        if st['zoom'] > 1:
+            cv.create_text(10, 10, text='zoom %.1fx' % st['zoom'], fill='#DCE6FD', anchor='nw', font=(FAM, 10))
+
+    def under(e):
+        """The tilt series of the marker under the mouse, or None."""
+        for i in cv.find_overlapping(e.x - 3, e.y - 3, e.x + 3, e.y + 3):
+            for t in cv.gettags(i):
+                if t.startswith('ts='):
+                    return t[3:]
+        return None
+
+    def wheel(e):
+        if st['img'] is None:
+            return
+        up = getattr(e, 'num', 0) == 4 or getattr(e, 'delta', 0) > 0
+        z0 = st['zoom']
+        z1 = min(16.0, max(1.0, z0 * (1.25 if up else 0.8)))
+        w, h = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
+        H, W = st['img'].shape
+        k = min(w / (W / z0), h / (H / z0))        # the point under the mouse stays under it
+        fx = (e.x - w / 2.0) / k / W
+        fy = (e.y - h / 2.0) / k / H
+        st.update(zoom=z1, u=st['u'] + fx * (1 - z0 / z1), v=st['v'] + fy * (1 - z0 / z1))
+        redraw()
+
+    def press(e):
+        st['drag'] = (e.x, e.y, st['u'], st['v'])
+        ts = under(e) if marks_on.get() else None
+        if ts:
+            select(ts)
+
+    def move(e):
+        if st['img'] is None or 'drag' not in st or st['zoom'] <= 1:
+            return
+        x0, y0, u0, v0 = st['drag']
+        H, W = st['img'].shape
+        w, h = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
+        k = min(w / (W / st['zoom']), h / (H / st['zoom']))
+        st.update(u=u0 - (e.x - x0) / k / W, v=v0 - (e.y - y0) / k / H)
+        redraw()
+
+    def double(e):
+        ts = under(e) if marks_on.get() else None
+        if ts:
+            select(ts)
+            open_pick()
+        else:
+            st.update(zoom=1.0, u=0.5, v=0.5)
+            redraw()
+    for ev in ('<Button-4>', '<Button-5>', '<MouseWheel>'):
+        cv.bind(ev, wheel)
+    cv._wheel_scrolls_page = False
+    cv.bind('<ButtonPress-1>', press)
+    cv.bind('<B1-Motion>', move)
+    cv.bind('<Double-Button-1>', double)
+    cv.bind('<Configure>', lambda e: redraw())
+
+    def save_png():
+        if st['img'] is None:
+            return
+        p, n = current()
+        name = '%s_%s%s%s.png' % (os.path.splitext(os.path.basename(p))[0], slab.get().lower(), svar.get(),
+                                  '_zoom' if st['zoom'] > 1 else '')
+        out = filedialog.asksaveasfilename(parent=parent, defaultextension='.png', initialfile=name,
+                                           filetypes=[('PNG', '*.png')])
+        if not out:
+            return
+        H, W = st['img'].shape
+        z = st['zoom']
+        im = picture(int(W / z), int(H / z)).convert('RGB')     # the part shown, at the map's own pixels
+        if marks_on.get():
+            dr = ImageDraw.Draw(im)
+            r = max(4, int(min(im.size) / 150))
+            for ts, x, y in placed(0, 0):
+                c = PICK if ts == st['pick'] else colour(ts)
+                dr.ellipse((x - r, y - r, x + r, y + r), outline=c, width=max(1, r // 3))
+                if names_on.get() or ts == st['pick']:
+                    dr.text((x + r + 2, y - r), ts, fill=c)
+        im.save(out)
+        redraw()
+        info.set('saved %s' % out)
+
+    parent.bind('<Prior>', lambda e: step(-1), add='+')
+    parent.bind('<Next>', lambda e: step(1), add='+')
+    message('Give the folder where SerialEM wrote the maps (the raw dataset folder), then "Look"; or '
+            '"Open a file..." for one map or image.')
+    if folder:
+        parent.after(100, lambda: open_path(folder))
+    return open_path
+
+
+def open_window(root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None):
+    """The viewer in a window of its own (easiermode maps)."""
+    top = tk.Toplevel(root)
+    top.title('Maps (SerialEM)')
+    top.configure(bg='white')
+    box = tk.Frame(top, bg='white')
+    box.pack(fill='both', expand=True, padx=10, pady=10)
+    build(box, root, tk, ttk, filedialog, messagebox, FAM, folder, on_ts=on_ts, have=have, close=top.destroy)
+    top.bind('<Escape>', lambda e: top.destroy())
+    return top
+
+
+def build_tab(root, nb, tk, ttk, filedialog, messagebox, FAM, src=None, on_ts=None, have=None, title='Maps'):
+    """The Maps tab of a notebook. src(): the raw dataset folder of the open project ('' if none): shown when the
+    tab is opened and the folder box is still empty, or the project changed. Returns on_show(path=None)."""
+    from . import theme
+    page = tk.Frame(nb, bg=theme.PAGE)
+    nb.add(page, text=title)
+    c = tk.Frame(page, bg=theme.CARD, highlightthickness=1, highlightbackground=theme.LINE)
+    c.pack(fill='both', expand=True, padx=24, pady=12)
+    tk.Label(c, text='SerialEM maps', font=(FAM, 12, 'bold'), fg=theme.TEXT, bg=theme.CARD).pack(
+        anchor='w', padx=20, pady=(12, 0))
+    tk.Label(c, text='Grid and lamella maps of the raw dataset folder, stitched like SerialEM shows them, and where '
+                     'each tilt series was taken (from the navigator .nav and PACEtomo *_tgts.txt).',
+             font=(FAM, 10), fg=theme.SUB, bg=theme.CARD, justify='left', wraplength=900).pack(
+        anchor='w', padx=20, pady=(0, 6))
+    inner = tk.Frame(c, bg=theme.CARD)
+    inner.pack(fill='both', expand=True, padx=20, pady=(0, 14))
+    open_path = build(inner, root, tk, ttk, filedialog, messagebox, FAM, '', on_ts=on_ts, have=have,
+                      bg=theme.CARD)
+    seen = {'src': None}
+
+    def on_show(path=None):
+        if path:
+            seen['src'] = path
+            open_path(path)
+            return
+        s = ''
+        try:
+            s = src() if src else ''
+        except Exception:
+            s = ''
+        if s and s != seen['src']:
+            seen['src'] = s
+            open_path(s)
+    return on_show

@@ -38,6 +38,9 @@ Update later (your own clone; a lab's shared folder is updated by the person who
 
 The same steps one at a time (env, tools, setup): `USER_GUIDE.md` section 3.
 
+Only to look at SerialEM maps and tomograms (no tools, no GPU): `bash <easiermode>/scripts/easy_install.sh
+--viewer-only --apply`, then `easiermode view <folder>` (a working folder, or the raw folder with the maps).
+
 ## 2. Setup (only after installing by hand; step 1 above already does it)
 ```bash
 easiermode setup --apply

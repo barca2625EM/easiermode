@@ -105,6 +105,36 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     obox.pack(side='left', padx=(6, 16))
     obox.bind('<<ComboboxSelected>>', lambda e: show())
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
+    ttk.Button(row2, text='Maps (SerialEM)...', command=lambda: open_maps()).pack(side='left', padx=(6, 0))
+
+    def project_src():
+        from .map_gui import project_src as ps
+        return ps(st['work'] or work_var.get().strip())
+
+    def open_maps():
+        """The Maps tab (or the map window when there is no Maps tab), on the raw dataset folder of the project."""
+        where = project_src() or st['work'] or ''
+        if getattr(on_show, 'goto_maps', None):
+            on_show.goto_maps(where)
+            return
+        from . import map_gui
+        map_gui.open_window(root, tk, ttk, filedialog, messagebox, FAM, where, on_ts=open_ts,
+                            have=lambda: [t for t, _ in st['items']])
+
+    def open_ts(ts):
+        """Show this tab and the large view of tilt series ts; False if the open project has no tomogram of it."""
+        for t in nb.tabs():
+            if nb.tab(t, 'text') == 'Tomograms':
+                nb.select(t)
+        if not st['items']:
+            if not wvar.get().strip() and work_var.get().strip():
+                wvar.set(work_var.get().strip())
+            st['shown'] = wvar.get().strip()
+            load()
+        if ts not in dict(st['items']):
+            return False
+        root.after(50, lambda: large(ts))
+        return True
     count = tk.StringVar(value='')
     tk.Label(row2, textvariable=count, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
     tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
@@ -789,4 +819,16 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             st['shown'] = wvar.get().strip()
             root.after(50, load)
     tidy_text()
+    on_show.open_ts = open_ts
+    def names():
+        """The tilt series the project has a tomogram of (any version), also before this tab was opened."""
+        w = st['work'] or (os.path.abspath(os.path.expanduser(work_var.get().strip())) if work_var.get().strip() else '')
+        if not w or not os.path.isdir(w):
+            return set(t for t, _ in st['items'])
+        if w not in st.setdefault('names', {}):
+            st['names'] = {w: set().union(*([set(d) for d in tv.versions(w).values()] or [set()]))}
+        return st['names'][w] | set(t for t, _ in st['items'])
+    on_show.names = names
+    on_show.src = lambda: project_src()
+    on_show.goto_maps = None          # set by the window that has a Maps tab
     return on_show

@@ -13,6 +13,8 @@
 #   --tools <folder>    use a tool install that exists already (e.g. your lab's) instead of <repo>/tools
 #   --no-missalignment  install the tools without MissAlignment (11 GB less)
 #   --conda <conda.sh>  <conda>/etc/profile.d/conda.sh (default: the conda of this terminal)
+#   --viewer-only       only the easiermode env (about 1 GB, 3 min), no tools: enough to LOOK at maps and
+#                       tomograms (easiermode view); nothing to reconstruct with
 #
 # Needs: conda (conda --version works), internet and about 40 GB free. No GPU needed to install (without one,
 # conda is told CUDA 12.9: the GPU machines that later run the tools need driver >= 570). USER_GUIDE.md section 3.
@@ -22,7 +24,7 @@ set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 URL=https://github.com/barca2625EM/easiermode.git
-APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=()
+APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=(); VIEWER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --folder) FOLDER="$2"; shift; shift; continue ;;
@@ -31,7 +33,8 @@ while [ $# -gt 0 ]; do
     --no-missalignment) TOOLS_ARGS+=(--no-missalignment) ;;
     --conda) CONDA_SH="$2"; PASS+=("$1"); shift ;;
     --site) SITE="$2"; PASS+=("$1"); shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --viewer-only) VIEWER=1 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see: bash $0 --help)"; exit 2 ;;
   esac
   PASS+=("$1"); shift
@@ -41,7 +44,7 @@ case "$SITE" in ''|workstation|hpc) ;; *) echo "--site: workstation or hpc, not 
 # Installing needs no GPU. Only conda asks for one: warp's PyTorch is a CUDA 12.9 build, and without a GPU driver
 # here conda refuses it ("nothing provides __cuda"). Tell conda the CUDA of the GPU machines that will RUN the tools
 # (they need driver >= 570, which supports CUDA 12.x).
-if [ -z "${CONDA_OVERRIDE_CUDA+x}" ] && ! { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q '^GPU'; }; then
+if [ $VIEWER = 0 ] && [ -z "${CONDA_OVERRIDE_CUDA+x}" ] && ! { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q '^GPU'; }; then
   export CONDA_OVERRIDE_CUDA=12.9
   echo "== no GPU here: fine for installing; CONDA_OVERRIDE_CUDA=12.9 (the GPU machines that run the tools need driver >= 570)"
 fi
@@ -64,9 +67,10 @@ if [ -n "$FOLDER" ] && [ "$(readlink -m "$FOLDER")" != "$REPO" ]; then
   ok=1
   command -v git >/dev/null 2>&1 || { echo "   STOP  git is missing"; ok=0; }
   [ -w "$PARENT" ] || { echo "   STOP  cannot write in $PARENT"; ok=0; }
-  echo "   info  free disk there: $(df -BG --output=avail "$PARENT" | tail -1 | tr -d ' ') (needs about 40 GB)"
+  echo "   info  free disk there: $(df -BG --output=avail "$PARENT" | tail -1 | tr -d ' ') (needs about $([ $VIEWER = 1 ] && echo 1 || echo 40) GB)"
   [ $ok = 1 ] || { echo; echo "Stopped because of the STOP line(s) above. Nothing was changed."; exit 1; }
-  echo "   then, in it: 1. conda env, 2. tools into $FOLDER/tools (about 35 GB, 30-60 min), 3. connect"
+  if [ $VIEWER = 1 ]; then echo "   then, in it: the conda env only (viewer: about 1 GB, 3 min; no tools)"
+  else echo "   then, in it: 1. conda env, 2. tools into $FOLDER/tools (about 35 GB, 30-60 min), 3. connect"; fi
   if [ $APPLY = 0 ]; then
     echo
     echo "RESULT: dry-run. Nothing was changed. If the plan looks right, run the same with --apply."
@@ -83,7 +87,7 @@ ENV=easiermode
 echo "== easiermode easy install  ($(date '+%F %T'), host $(hostname -s), user $USER)"
 echo "   mode  : $([ $APPLY = 1 ] && echo APPLY || echo 'dry-run (nothing is changed; add --apply to do it)')"
 echo "   repo  : $REPO"
-echo "   tools : $TOOLS"
+echo "   tools : $([ $VIEWER = 1 ] && echo 'none (--viewer-only)' || echo "$TOOLS")"
 echo
 
 # conda
@@ -112,7 +116,9 @@ if [ $HAVE_ENV = 1 ]; then
 else
   echo "   1. conda env '$ENV'  : create it from environment.yml (about 1 GB, 3 min)"
 fi
-if [ $HAVE_TOOLS = 1 ]; then
+if [ $VIEWER = 1 ]; then
+  echo "   2. tools             : none (--viewer-only: maps and tomograms can be looked at, not made)"
+elif [ $HAVE_TOOLS = 1 ]; then
   echo "   2. tools             : installed already ($TOOLS/VERSIONS.txt); skipped"
 elif [ -e "$TOOLS" ] && [ "$TOOLS" != "$REPO/tools" ]; then
   echo "   2. tools             : STOP: $TOOLS has no VERSIONS.txt (not a finished tool install)"
@@ -120,10 +126,10 @@ else
   echo "   2. tools             : install into $TOOLS with scripts/install_tools.sh (about 35 GB, 30-60 min;"
   echo "                          WarpTools, easymode, AreTomo3, MissAlignment, cryoCARE, IceCream)"
 fi
-echo "   3. connect           : easiermode setup --site $SITE --tools-root $TOOLS (your ~/.easiermode/settings.yaml)"
+[ $VIEWER = 1 ] || echo "   3. connect           : easiermode setup --site $SITE --tools-root $TOOLS (your ~/.easiermode/settings.yaml)"
 echo
 
-if [ $HAVE_TOOLS = 0 ]; then
+if [ $HAVE_TOOLS = 0 ] && [ $VIEWER = 0 ]; then
   if [ -e "$TOOLS" ] && [ "$TOOLS" != "$REPO/tools" ]; then
     echo "Stopped: give the folder of a finished tool install (the one with VERSIONS.txt), or leave --tools out."
     exit 1
@@ -137,7 +143,7 @@ fi
 
 if [ $APPLY = 0 ]; then
   echo "RESULT: dry-run. Nothing was changed. If the plan looks right, run:"
-  echo "    bash $REPO/scripts/easy_install.sh --apply$([ "$TOOLS" != "$REPO/tools" ] && echo " --tools $TOOLS")"
+  echo "    bash $REPO/scripts/easy_install.sh --apply$([ $VIEWER = 1 ] && echo " --viewer-only")$([ "$TOOLS" != "$REPO/tools" ] && echo " --tools $TOOLS")"
   exit 0
 fi
 
@@ -150,6 +156,17 @@ fi
 conda activate "$ENV"
 PYTHONNOUSERSITE=1 pip install -q -e "$REPO"
 easiermode --version
+
+if [ $VIEWER = 1 ]; then
+  trap - ERR
+  cat <<EOF
+
+== Done: the viewer (no tools). In every new terminal first:   conda activate $ENV
+   Then:  easiermode view <folder>    (a project's working folder, or the raw folder where SerialEM wrote its maps)
+   For the full pipeline later, run this script again without --viewer-only.
+EOF
+  exit 0
+fi
 
 echo
 echo "== 2/3 tools"

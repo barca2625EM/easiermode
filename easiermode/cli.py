@@ -188,6 +188,16 @@ def cmd_gui(args):
     return gui_main(args.work)
 
 
+def cmd_view(args):
+    from .viewer import main as view_main
+    return view_main(args.folder)
+
+
+def cmd_maps(args):
+    from .viewer import maps_main
+    return maps_main(args.folder)
+
+
 def version_text():
     """easiermode --version: the version, then where this easiermode and its tools are (so nobody has to know the
     paths: run it and paste the output)."""
@@ -469,6 +479,20 @@ def build_parser():
                                    '(after a dry-run and your OK) and shows progress; needs a desktop session, e.g. an Open OnDemand desktop')
     s.add_argument('--work', default=None, help='optional: open this working folder (its easiermode.yaml fills the form)')
     s.set_defaults(func=cmd_gui)
+
+    s = sub.add_parser('view', help='only the viewers (no tools needed): the Maps tab (SerialEM maps with the tilt '
+                                    'series on them) and the Tomograms tab (versions, segmentation on top, keep/exclude, '
+                                    'GIFs); needs a desktop')
+    s.add_argument('folder', nargs='?', default=None,
+                   help='a working folder (opens Tomograms), or a raw folder with SerialEM maps or one .mrc (opens Maps)')
+    s.set_defaults(func=cmd_view)
+
+    s = sub.add_parser('maps', help='only the SerialEM map window: grid and lamella montages stitched as SerialEM shows '
+                                    'them, where each tilt series was taken, zoom, contrast, Save PNG (no IMOD needed); '
+                                    'needs a desktop')
+    s.add_argument('folder', nargs='?', default=None, metavar='path',
+                   help='the folder where SerialEM wrote the maps, or one map / image file (.mrc)')
+    s.set_defaults(func=cmd_maps)
     return p
 
 
