@@ -17,16 +17,7 @@ Details and all options: `USER_GUIDE.md`.
 Below, `<easiermode>` is the absolute path of the easiermode folder. Replace every `<...>` with real paths.
 
 ## 1. Install (once per person)
-**Zero-step start: one command from nothing** (no `git clone`, no conda needed first; it installs Miniforge
-if conda is missing). It only shows its plan until you add `--apply`:
-```bash
-curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash                 # plan
-curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash -s -- --apply   # does it
-```
-Options after `--`: `--folder <folder>` (default `~/easiermode`), `--gui` (open the Setup window on a desktop instead
-of installing in the terminal), `--repo-url <url>` (another fork), `--tools <folder>` (your lab's tools).
-
-**Easiest (beginners): one command does steps 1 and 2** (conda if missing + env + tools + connecting them). After the `git clone`
+**Easiest (beginners): one command does steps 1 and 2** (env + tools + connecting them). After the `git clone`
 line below:
 ```bash
 bash <easiermode>/scripts/easy_install.sh            # checks, changes nothing
@@ -39,7 +30,7 @@ Then go to step 3. The rest of steps 1 and 2 is the same, one command at a time.
 Using your lab's easiermode folder: skip the `git clone` line. Otherwise get easiermode first, into a folder with
 about 40 GB free (the tools go inside it later):
 ```bash
-git clone https://github.com/asav9/easiermode.git <easiermode>
+git clone https://github.com/barca2625EM/easiermode.git <easiermode>
 ```
 Your own conda env for easiermode (about 3 min, 1 GB; on the HPC the login node is fine):
 ```bash

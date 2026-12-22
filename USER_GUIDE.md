@@ -270,9 +270,7 @@ this setup by itself.)
   ```bash
   source <conda folder>/etc/profile.d/conda.sh
   ```
-- no conda at all, easiest: `bash <easiermode>/scripts/install_miniforge.sh --apply` (checks the download, installs
-  into `~/miniforge3`, adds conda to `~/.bashrc`; `easy_install.sh` and `bootstrap.sh` do this by themselves).
-- no conda at all, by hand (HPC: first check `module avail 2>&1 | grep -i -E "conda|miniforge"` and ask the HPC team):
+- no conda at all (HPC: first check `module avail 2>&1 | grep -i -E "conda|miniforge"` and ask the HPC team):
   ```bash
   cd ~ && curl -L -O https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
   bash ~/Miniforge3-Linux-x86_64.sh -b -p ~/miniforge3
@@ -284,7 +282,7 @@ Expect: `conda --version` prints a version.
 is (do not copy it) and write its path instead of `~/easiermode` everywhere below. Otherwise get it with `git clone`.
 On the HPC put it on storage with about 40 GB free (the tools go inside it, 3c), not in a small home folder.
 ```bash
-git clone https://github.com/asav9/easiermode.git ~/easiermode
+git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
 conda env create -f ~/easiermode/environment.yml -y
 conda activate easiermode
 pip install -e ~/easiermode

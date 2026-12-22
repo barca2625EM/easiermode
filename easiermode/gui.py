@@ -739,13 +739,8 @@ def main(work=None):
         pbusy(False)
         pclock_stop(code)
         proj_follow(False)
-        from .setup_gui import failure_reason
-        why = failure_reason(text) if code else ''
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
-            if code and why:
-                psay('== most likely cause: %s\n== Fix it and press Run again: finished steps are not redone. '
-                     '"Copy log" copies this box (for whoever helps). ==\n' % why)
             prun['dry'] = None
         elif code == 0 and dry_run_ok(text):
             prun['dry'] = (cmd, text)
@@ -753,8 +748,6 @@ def main(work=None):
         else:
             prun['dry'] = None
             psay('\n== the dry-run found a problem (see above); fix it before running ==\n')
-            if why:
-                psay('== most likely cause: %s ==\n' % why)
         prun_btn.config(state='normal' if prun['dry'] else 'disabled')
 
     def pdry():
@@ -799,7 +792,6 @@ def main(work=None):
     prun_btn.pack(side='left', padx=6)
     pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
     pstop_btn.pack(side='left')
-    ttk.Button(rb, text='Copy log', command=copy_all).pack(side='left', padx=6)
 
     # ---------------- Post tab ----------------
     qbody = page('Post: denoise / segment')

@@ -13,20 +13,16 @@
 #   --tools <folder>    use a tool install that exists already (e.g. your lab's) instead of <repo>/tools
 #   --no-missalignment  install the tools without MissAlignment (11 GB less)
 #   --conda <conda.sh>  <conda>/etc/profile.d/conda.sh (default: the conda of this terminal)
-#   --repo-url <url>    where easiermode is cloned from when --folder is new (default: $EASIERMODE_REPO_URL, else the
-#                       asav9 fork https://github.com/asav9/easiermode.git)
-#   --no-install-conda  do not install Miniforge when conda is missing (stop instead)
 #
-# Needs: internet and about 40 GB free. conda is installed for you (Miniforge in ~/miniforge3, scripts/install_miniforge.sh)
-# when it is missing; use --no-install-conda to stop instead. No GPU needed to install (without one,
+# Needs: conda (conda --version works), internet and about 40 GB free. No GPU needed to install (without one,
 # conda is told CUDA 12.9: the GPU machines that later run the tools need driver >= 570). USER_GUIDE.md section 3.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-URL="${EASIERMODE_REPO_URL:-https://github.com/asav9/easiermode.git}"
-APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=(); INSTALL_CONDA=1
+URL=https://github.com/barca2625EM/easiermode.git
+APPLY=0; TOOLS=; TOOLS_ARGS=(); CONDA_SH=; FOLDER=; SITE=; PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --folder) FOLDER="$2"; shift; shift; continue ;;
@@ -35,9 +31,7 @@ while [ $# -gt 0 ]; do
     --no-missalignment) TOOLS_ARGS+=(--no-missalignment) ;;
     --conda) CONDA_SH="$2"; PASS+=("$1"); shift ;;
     --site) SITE="$2"; PASS+=("$1"); shift ;;
-    --repo-url) URL="$2"; PASS+=("$1"); shift ;;
-    --no-install-conda) INSTALL_CONDA=0 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see: bash $0 --help)"; exit 2 ;;
   esac
   PASS+=("$1"); shift
@@ -86,55 +80,33 @@ fi
 TOOLS="$(readlink -m "$TOOLS")"
 ENV=easiermode
 
-echo "== easiermode easy install  ($(date '+%F %T'), host $(hostname -s), user ${USER:-$(id -un)})"
+echo "== easiermode easy install  ($(date '+%F %T'), host $(hostname -s), user $USER)"
 echo "   mode  : $([ $APPLY = 1 ] && echo APPLY || echo 'dry-run (nothing is changed; add --apply to do it)')"
 echo "   repo  : $REPO"
 echo "   tools : $TOOLS"
 echo
 
-# conda: the one of this terminal; else a Miniforge from an earlier install (~/miniforge3); else install Miniforge
+# conda
 if [ -n "$CONDA_SH" ]; then :
 elif [ -n "${CONDA_EXE:-}" ]; then CONDA_SH="$(dirname "$(dirname "$CONDA_EXE")")/etc/profile.d/conda.sh"
 elif command -v conda >/dev/null 2>&1; then CONDA_SH="$(conda info --base)/etc/profile.d/conda.sh"; fi
-NEED_CONDA=0
-MF_DIR="$(readlink -m "${MINIFORGE_DIR:-$HOME/miniforge3}")"
 if [ -z "$CONDA_SH" ] || [ ! -f "$CONDA_SH" ]; then
-  if [ -f "$MF_DIR/etc/profile.d/conda.sh" ]; then
-    CONDA_SH="$MF_DIR/etc/profile.d/conda.sh"
-    echo "   conda : not loaded in this terminal; using the Miniforge in $MF_DIR"
-  elif [ $INSTALL_CONDA = 0 ]; then
-    echo "STOP: conda was not found in this terminal. Install or load it first (USER_GUIDE.md 3a), then run this again."
-    exit 1
-  else
-    NEED_CONDA=1
-    CONDA_SH="$MF_DIR/etc/profile.d/conda.sh"
-    echo "   conda : not found; Miniforge will be installed into $MF_DIR"
-    bash "$REPO/scripts/install_miniforge.sh" --dir "$MF_DIR" | grep -v "^RESULT:" || { echo; echo "Stopped: see the lines above. Nothing was changed."; exit 1; }
-    if [ $APPLY = 1 ]; then
-      echo
-      echo "== 0/3 conda (Miniforge)"
-      bash "$REPO/scripts/install_miniforge.sh" --dir "$MF_DIR" --apply
-      NEED_CONDA=0
-      echo
-    fi
-  fi
+  echo "STOP: conda was not found in this terminal. Install or load it first (USER_GUIDE.md 3a), then run this again."
+  exit 1
 fi
-if [ $NEED_CONDA = 0 ]; then
-  # shellcheck disable=SC1090
-  set +u; source "$CONDA_SH"; set -u
-  echo "   conda : $CONDA_SH"
-fi
+# shellcheck disable=SC1090
+set +u; source "$CONDA_SH"; set -u
+echo "   conda : $CONDA_SH"
 
 # what is there already
 HAVE_ENV=0
-[ $NEED_CONDA = 0 ] && conda env list | awk '{print $1}' | grep -qx "$ENV" && HAVE_ENV=1
+conda env list | awk '{print $1}' | grep -qx "$ENV" && HAVE_ENV=1
 HAVE_TOOLS=0
 [ -f "$TOOLS/VERSIONS.txt" ] && HAVE_TOOLS=1
 if [ -z "$SITE" ]; then SITE=workstation; command -v sbatch >/dev/null 2>&1 && SITE=hpc; fi
 
 echo
 echo "== Plan"
-[ $NEED_CONDA = 1 ] && echo "   0. conda             : install Miniforge into $MF_DIR (about 1 GB, 1 min)"
 if [ $HAVE_ENV = 1 ]; then
   echo "   1. conda env '$ENV'  : exists; only re-links it to this repo (pip install -e, seconds)"
 else
@@ -151,10 +123,7 @@ fi
 echo "   3. connect           : easiermode setup --site $SITE --tools-root $TOOLS (your ~/.easiermode/settings.yaml)"
 echo
 
-if [ $HAVE_TOOLS = 0 ] && [ $NEED_CONDA = 1 ]; then
-  echo "== Checks of the tool install: run after conda is installed (this is a dry-run, conda is not there yet)"
-  echo
-elif [ $HAVE_TOOLS = 0 ]; then
+if [ $HAVE_TOOLS = 0 ]; then
   if [ -e "$TOOLS" ] && [ "$TOOLS" != "$REPO/tools" ]; then
     echo "Stopped: give the folder of a finished tool install (the one with VERSIONS.txt), or leave --tools out."
     exit 1
