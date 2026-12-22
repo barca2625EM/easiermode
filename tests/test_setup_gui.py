@@ -24,7 +24,7 @@ def test_state_from_nothing_to_all_done(tmp_path):
     env = {'PATH': ''}
     folder = tmp_path / 'easiermode'
     s = sg.state(str(folder), env, str(tmp_path))
-    assert s['conda'][0] == 'pending' and 'Miniforge will be installed' in s['conda'][1] and s['get'] == ('pending', 'will be cloned from GitHub into %s' % folder)
+    assert s['conda'][0] == 'missing' and s['get'] == ('pending', 'will be cloned from GitHub into %s' % folder)
     base = _conda(tmp_path)
     _repo(folder)
     s = sg.state(str(folder), env, str(tmp_path))
@@ -61,7 +61,7 @@ def test_command():
 
 def test_step_markers():
     st = None
-    for line, want in (('hello\n', None), ('== get easiermode  (clone\n', 'get'), ('== 0/3 conda (Miniforge)\n', 'env'), ('== 1/3 conda env\n', 'env'),
+    for line, want in (('hello\n', None), ('== get easiermode  (clone\n', 'get'), ('== 1/3 conda env\n', 'env'),
                        ('x\n', 'env'), ('== no GPU here\n', 'env'), ('== 2/3 tools\n', 'tools'),
                        ('== 3/3 connect\n', 'connect')):
         st = sg.step_of(line, st)
@@ -104,23 +104,3 @@ def test_tool_rows_and_command(tmp_path):
     assert sg.can_write(str(tmp_path))
     c = sg.tool_command(str(tmp_path), 'easymode', True, '/c')
     assert c[2:] == ['--root', str(tmp_path), '--only', 'easymode', '--conda', '/c/etc/profile.d/conda.sh', '--apply']
-
-
-def test_failure_reason_prefers_stop_error_lines():
-    assert sg.failure_reason('') == ''
-    assert sg.failure_reason('a\nSTOP: no disk\nb\n') == 'STOP: no disk'
-    assert sg.failure_reason('a\nSTOP: x\nERROR: later\nb\n') == 'STOP: x'      # STOP first: the cause the scripts name
-    assert sg.failure_reason('a\nERROR: boom\nlast\n') == 'ERROR: boom'
-    assert sg.failure_reason('a\n\nlast line\n\n') == 'last line'
-
-
-def test_fmt_elapsed_and_log_path(tmp_path):
-    assert [sg.fmt_elapsed(x) for x in (3, 245, 3720)] == ['3 s', '4 min 05 s', '1 h 02 min']
-    p = sg.log_path(str(tmp_path), now=0)
-    assert p.startswith(str(tmp_path / '.easiermode' / 'install_logs' / 'install_')) and p.endswith('.log')
-
-
-def test_no_conda_is_not_a_stop_in_the_gui_command(tmp_path):
-    # the window no longer refuses to start without conda: easy_install.sh installs Miniforge by itself
-    c = sg.command(str(tmp_path / 'x'), False, True, None)
-    assert '--conda' not in c and '--apply' in c

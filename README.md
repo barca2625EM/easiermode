@@ -18,22 +18,13 @@ what went wrong and what to do. It is an independent helper; it is not part of e
 
 ## Beginners: the easiest way to install (one command)
 
-New to conda and the terminal? This is the easiest way. It needs nothing installed first: if conda is missing,
-Miniforge is installed for you (into `~/miniforge3`). Then it makes your easiermode env, installs the tools into
-`tools/` inside the easiermode folder, and connects the two. You need internet and about 40 GB. No GPU is needed to
-install (the machines that later run the tools need an NVIDIA GPU with driver 570 or newer).
-
-From nothing, in one line (a plan only, until you add `--apply`):
+New to conda and the terminal? This is the easiest way: one script makes your easiermode env, installs the
+tools into `tools/` inside the easiermode folder, and connects the two. You need `conda` (`conda --version`
+prints a version; if not: `USER_GUIDE.md` 3a), internet and about 40 GB. No GPU is needed to install (the
+machines that later run the tools need an NVIDIA GPU with driver 570 or newer).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/asav9/easiermode/main/scripts/bootstrap.sh | bash -s -- --apply
-```
-
-(`--folder <folder>` instead of `~/easiermode`; `--gui` opens the Setup window instead of installing in the
-terminal; `--repo-url <url>` clones another fork or the upstream project.) Or step by step:
-
-```bash
-git clone https://github.com/asav9/easiermode.git ~/easiermode
+git clone https://github.com/barca2625EM/easiermode.git ~/easiermode
 bash ~/easiermode/scripts/easy_install.sh
 bash ~/easiermode/scripts/easy_install.sh --apply
 ```
@@ -105,7 +96,7 @@ In the commands below, replace every `<...>` with a real path. `<easiermode>` is
 Your lab already has an easiermode folder with its tools installed? Use that one and go to Step 2.
 
 ```bash
-git clone https://github.com/asav9/easiermode.git <easiermode>
+git clone https://github.com/barca2625EM/easiermode.git <easiermode>
 ```
 
 ### Step 2. Make your conda environment (once per person, about 3 min)
