@@ -21,6 +21,8 @@ from . import tomoview as tv
 RECENT = os.path.join('~', '.easiermode', 'recent_projects.txt')
 CELL = 220          # thumbnail size (px)
 MAX_PANELS = 5      # versions side by side in the large view
+DEPTHS = (1, 3, 5, 7, 11, 15, 21, 31, 51)   # Average: slices per XY picture
+MAX_DEPTH = 201
 SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
 
 
@@ -469,29 +471,70 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
         tk.Label(zrow, textvariable=ztext, width=10, fg='#4C7DF0', bg='white').pack(side='left')
+        drow = tk.Frame(left, bg='white')                # average: each XY picture the mean of n slices
+        drow.pack(fill='x')
+        tk.Label(drow, text='Average', bg='white').pack(side='left')
+        dvar = tk.StringVar(value=str(st.get('depth', 5)))
+        dbox = ttk.Combobox(drow, textvariable=dvar, values=[str(x) for x in DEPTHS], width=4)
+        dbox.pack(side='left', padx=6)
+        apx = tv.apix(path)
+        dtext = tk.StringVar(value='')
+        tk.Label(drow, textvariable=dtext, font=SMALL, fg=GRAY, bg='white').pack(side='left')
+
+        def depth():
+            try:
+                return max(1, min(MAX_DEPTH, int(float(dvar.get()))))
+            except ValueError:
+                return st.get('depth', 5)
+
+        def depth_changed(*a):
+            d = depth()
+            st['depth'] = d
+            dtext.set('slices around Z%s   ([ and ] keys: fewer / more)'
+                      % (' = %.1f nm thick' % (d * apx / 10.0) if apx else ''))
+            if dvar.get().strip() == str(d):
+                draw()
+        dbox.bind('<<ComboboxSelected>>', depth_changed)
+        dbox.bind('<Return>', depth_changed)
+        dbox.bind('<FocusOut>', depth_changed)
+
+        def depth_step(k):
+            d = depth()
+            bigger = [x for x in DEPTHS if x > d]
+            smaller = [x for x in DEPTHS if x < d]
+            new = (bigger[0] if bigger else d) if k > 0 else (smaller[-1] if smaller else d)
+            if new != d:
+                dvar.set(str(new))
+                depth_changed()
         if not multi:
             tk.Label(right, text='XZ (through the middle of Y; Z up)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
             xz_labs.append(tk.Label(right, bg='black'))
             xz_labs[-1].pack(anchor='w')
-        refs = {'job': None, 'vols': {}, 'lv': {}, 'segs': {}}
+        refs = {'job': None, 'vols': {}, 'lv': {}, 'slv': {}, 'segs': {}}
         view = {'zoom': 1.0, 'u': 0.5, 'v': 0.5}           # zoom and centre (0-1), the same for both pictures
 
         def draw():
             refs['job'] = None
+            dp = depth()
             z = int(float(scale.get()))
             zvar.set(z)
             ztxt.set('%d / %d' % (z + 1, nz))
             for i, (lab, p, n) in enumerate(panels):
                 zi = tv.z_in(z, nz, n)
                 if view['zoom'] > 1:                     # zoomed: the full-resolution slice, only the part shown
-                    if i not in refs['lv']:
-                        refs['lv'][i] = tv.levels(p)
+                    if (i, dp) not in refs['lv']:
+                        refs['lv'][(i, dp)] = tv.levels(p, dp)
                     im, view['u'], view['v'] = tv.zoom_image(p, zi, xy_size, view['zoom'], view['u'], view['v'],
-                                                             refs['lv'][i])
+                                                             refs['lv'][(i, dp)], depth=dp)
                 else:
                     vol = refs['vols'].get(i)
-                    im = tv.stack_image(vol, zi, xy_size) if vol is not None else tv.xy(p, zi, size=xy_size)
+                    if vol is not None:
+                        if (i, dp) not in refs['slv']:
+                            refs['slv'][(i, dp)] = tv.stack_levels(vol, dp)
+                        im = tv.stack_image(vol, zi, xy_size, dp, refs['slv'][(i, dp)])
+                    else:
+                        im = tv.xy(p, zi, size=xy_size, depth=dp)
                 layers = []
                 for name, (on, rgb) in seg_on.items():
                     sv = refs['segs'].get(name)
@@ -587,7 +630,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 top.after_cancel(refs['job'])
             refs['job'] = top.after(120, draw)
         scale.config(command=lambda v: later())
-        draw()
+        depth_changed()
 
         def preload():                                   # read the tomograms once, then the slider is smooth
             for i, (lab, p, n) in enumerate(panels):
@@ -603,6 +646,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 if len(refs['vols']) == len(panels):
                     ztxt.set(ztxt.get())
                     smooth.set('')
+                    draw()                               # the averaged picture with its own contrast
         smooth = tk.StringVar(value='reading the tomogram%s for smooth scrolling...' % ('s' if multi else ''))
         tk.Label(left, textvariable=smooth, font=SMALL, fg=GRAY, bg='white').pack(anchor='w')
         if any(on.get() for on, _ in seg_on.values()):    # ticked in the last window: read it again
@@ -614,6 +658,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         draw_xz()
         tk.Label(right, text='Z slider or Up / Down keys: scroll through the XY slices%s. Mouse wheel on the picture: '
                              'zoom in / out (up to 8x, full resolution); drag: move; double-click: whole picture. '
+                             'Average: each picture is the mean of that many slices (more = less noise, thicker slab; 1 = one slice). '
                              'Keys: Left / Right = previous / next tomogram, Esc = close.'
                              % (' (all pictures, same height and zoom)' if multi else ''),
                  font=SMALL, fg=GRAY, bg='white', wraplength=760 if multi else 500,
@@ -637,7 +682,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             tk.Label(right, text='(3dmod not found: load IMOD first)', font=SMALL, fg=GRAY, bg='white').pack(
                 anchor='w')
         ttk.Button(bar, text='Save GIF...', command=lambda: gif_dialog(top, ts, panels, nz, xy_size,
-                                                                   zvar.get())).pack(side='left', padx=6)
+                                                                   zvar.get(), depth())).pack(side='left', padx=6)
         ttk.Button(bar, text='Close', command=top.destroy).pack(side='left', padx=6)
         def zstep(d):
             scale.set(min(nz - 1, max(0, int(float(scale.get())) + d)))
@@ -646,8 +691,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         top.bind('<Left>', lambda e: go(-1))
         top.bind('<Right>', lambda e: go(1))
         top.bind('<Escape>', lambda e: top.destroy())
+        top.bind('<bracketleft>', lambda e: e.widget is not dbox and depth_step(-1))
+        top.bind('<bracketright>', lambda e: e.widget is not dbox and depth_step(1))
 
-    def gif_dialog(parent, ts, panels, nz, xy_size, z_now):
+    def gif_dialog(parent, ts, panels, nz, xy_size, z_now, depth=5):
         """Small window: Z range, every n-th slice, size, speed, file; makes the GIF in the background."""
         d = tk.Toplevel(parent)
         d.title('Save GIF: %s' % ts)
@@ -656,7 +703,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         f = tk.Frame(d, bg='white')
         f.pack(padx=14, pady=10, fill='x')
         names = [lab for lab, _, _ in panels]
-        tk.Label(f, text='%s: %s' % (ts, ' vs '.join(names)), font=BOLD, bg='white').grid(
+        tk.Label(f, text='%s: %s   (each picture: the mean of %d slice%s, as in the large view)'
+                 % (ts, ' vs '.join(names), depth, '' if depth == 1 else 's'), font=BOLD, bg='white').grid(
             row=0, column=0, columnspan=4, sticky='w', pady=(0, 8))
         v = {k: tk.StringVar(value=str(x)) for k, x in (
             ('from', max(1, z_now + 1 - 100)), ('to', min(nz, z_now + 1 + 100)), ('step', 4), ('size', 400),
@@ -727,7 +775,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             def work():
                 try:
                     vols = [(cached_stack(p, max(xy_size, size)), n_) for _, p, n_ in panels]
-                    frames = tv.gif_frames(vols, z0, z1, step, size, labels=names, both_ways=both.get())
+                    frames = tv.gif_frames(vols, z0, z1, step, size, labels=names, both_ways=both.get(),
+                                           depth=depth)
                     mb = tv.save_gif(frames, out, ms)
                     root.after(0, done, 'Saved %s\n(%d frames, %.1f MB)' % (out, len(frames), mb))
                 except Exception as e:

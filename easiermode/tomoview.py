@@ -216,20 +216,44 @@ def xz(path, size=700, depth=5):
         return _image(m.data[:, a:b, :].astype('float32').mean(axis=1), size)
 
 
-def _levels(d):
-    """Contrast (2 and 98 % of the central 9 slices) of a tomogram array (z, y, x)."""
+def _levels(d, depth=1):
+    """Contrast (2 and 98 %) of a tomogram array (z, y, x): of the central 9 slices, or (depth > 1) of the mean of
+    the central `depth` slices, for pictures that are such a mean (less noise: a narrower range)."""
     import numpy as np
     nz = d.shape[0]
-    c = d[max(0, nz // 2 - 4):nz // 2 + 5].astype('float32')
-    lo, hi = np.percentile(c[:, ::4, ::4], (2, 98))
+    if depth > 1:
+        a = max(0, nz // 2 - depth // 2)
+        c = d[a:min(nz, a + depth), ::4, ::4].astype('float32').mean(axis=0)
+    else:
+        c = d[max(0, nz // 2 - 4):nz // 2 + 5, ::4, ::4].astype('float32')
+    lo, hi = np.percentile(c, (2, 98))
     return float(lo), float(hi) if hi > lo else float(lo) + 1
 
 
-def levels(path):
-    """(lo, hi) contrast of a tomogram, the same one stack() uses."""
+def levels(path, depth=1):
+    """(lo, hi) contrast of a tomogram, the same one stack() uses; depth > 1: for the mean of depth slices."""
     import mrcfile
     with mrcfile.mmap(path, permissive=True, mode='r') as m:
-        return _levels(m.data)
+        return _levels(m.data, depth)
+
+
+def stack_levels(vol, depth):
+    """(lo, hi) of a stack() for pictures that are the mean of depth slices (stack_image(..., lv=))."""
+    return _levels(vol, depth)
+
+
+def apix(path):
+    """Pixel size in A of a tomogram: from its name (..._10.00Apx.mrc), else its header; None if unknown."""
+    m = re.search(r'_(\d+(?:\.\d+)?)Apx', os.path.basename(path))
+    if m:
+        return float(m.group(1))
+    try:
+        import mrcfile
+        with mrcfile.open(path, permissive=True, header_only=True) as f:
+            a = float(f.voxel_size.z)
+        return a if a > 0 else None
+    except Exception:
+        return None
 
 
 def zoom_image(path, z, size, zoom, u, v, lv, depth=5):
@@ -252,8 +276,9 @@ def zoom_image(path, z, size, zoom, u, v, lv, depth=5):
         r0 = min(max(0, int(round(v * ny - ch / 2.0))), ny - ch)       # rows from the top as shown
         y0 = ny - r0 - ch                                              # the same rows in the array (y up)
         z = max(0, min(nz - 1, int(z)))
-        a, b = max(0, z - depth // 2), min(nz, z + depth // 2 + 1)
-        sl = d[a:b, y0:y0 + ch, x0:x0 + cw].astype('float32').mean(axis=0)
+        depth = max(1, int(depth))
+        a = max(0, min(z - depth // 2, nz - depth))
+        sl = d[a:min(nz, a + depth), y0:y0 + ch, x0:x0 + cw].astype('float32').mean(axis=0)
     lo, hi = lv
     g = (np.clip((sl - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)[::-1]
     im = Image.fromarray(g).resize((W, H), Image.BILINEAR)
@@ -281,13 +306,20 @@ def stack(path, size, chunk=32):
     return out
 
 
-def stack_image(vol, z, size, depth=5):
-    """PIL picture of slice z of a stack() (mean of `depth` slices), longest side = size (as xy())."""
+def stack_image(vol, z, size, depth=5, lv=None):
+    """PIL picture of slice z of a stack() (mean of `depth` slices around it), longest side = size (as xy()).
+    lv: (lo, hi) from stack_levels(vol, depth) to stretch the mean again (else as it is)."""
+    import numpy as np
     from PIL import Image
     nz = vol.shape[0]
     z = max(0, min(nz - 1, int(z)))
-    a, b = max(0, z - depth // 2), min(nz, z + depth // 2 + 1)
-    im = Image.fromarray(vol[a:b].mean(axis=0).astype('uint8'))
+    depth = max(1, int(depth))
+    a = max(0, z - depth // 2)
+    a = max(0, min(a, nz - depth))                       # a whole slab also at the top and bottom
+    m = vol[a:min(nz, a + depth)].mean(axis=0)
+    if lv:
+        m = np.clip((m - lv[0]) / (lv[1] - lv[0]), 0, 1) * 255
+    im = Image.fromarray(m.astype('uint8'))
     k = float(size) / max(vol.shape[1], vol.shape[2])
     return im.resize((max(1, int(vol.shape[2] * k)), max(1, int(vol.shape[1] * k))), Image.BILINEAR)
 
@@ -350,10 +382,11 @@ def overlay(gray, layers, alpha=0.6, low=0.3):
     return Image.fromarray(out.astype(np.uint8), 'RGB')
 
 
-def gif_frames(panels, z_from, z_to, step=2, size=400, labels=None, both_ways=False):
+def gif_frames(panels, z_from, z_to, step=2, size=400, labels=None, both_ways=False, depth=None):
     """Pictures (PIL, mode L) for a GIF through Z. panels: [(stack(), nz of that tomogram)]; z counts in the first
     one (the others follow at the same height, z_in). Several panels go side by side, 6 px apart; labels: a name
-    over each panel; every frame says its Z."""
+    over each panel; every frame says its Z. depth: each picture the mean of that many slices, contrast set for
+    it (as the large view); None: 5 slices as they are."""
     from PIL import Image, ImageDraw, ImageFont
     nz0 = panels[0][1]
     z_from, z_to = max(0, min(z_from, z_to)), min(nz0 - 1, max(z_from, z_to))
@@ -365,9 +398,10 @@ def gif_frames(panels, z_from, z_to, step=2, size=400, labels=None, both_ways=Fa
     except TypeError:                                    # Pillow < 10.1
         font = ImageFont.load_default()
     head, gap = 20, 6
+    lvs = [stack_levels(vol, depth) if depth else None for vol, _ in panels]
     frames = []
     for z in zs:
-        pics = [stack_image(vol, z_in(z, nz0, n), size) for vol, n in panels]
+        pics = [stack_image(vol, z_in(z, nz0, n), size, depth or 5, lvs[i]) for i, (vol, n) in enumerate(panels)]
         w = sum(p.size[0] for p in pics) + gap * (len(pics) - 1)
         h = max(p.size[1] for p in pics) + head
         f = Image.new('L', (w, h), 255)

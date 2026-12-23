@@ -160,6 +160,34 @@ def test_zoom_image(tmp_path):
     assert im1.size == (30, 40)
 
 
+
+def test_average_of_more_slices(tmp_path):
+    """Average n slices: less noise, the contrast set for the mean, so it is not flat grey."""
+    import mrcfile
+    rng = np.random.default_rng(0)
+    d = rng.normal(0, 1, (40, 32, 32)).astype(np.float32)
+    d[:, 8:24, 8:24] += 1.0                                    # a square through all Z
+    p = str(tmp_path / 'TS_1_ts_01_10.00Apx.mrc')
+    with mrcfile.new(p) as m:
+        m.set_data(d)
+    assert tv.apix(p) == 10.0
+    vol = tv.stack(p, size=32)
+    one = np.asarray(tv.stack_image(vol, 20, 32, 1, tv.stack_levels(vol, 1)), float)
+    flat = np.asarray(tv.stack_image(vol, 20, 32, 21), float)              # mean, not stretched again
+    many = np.asarray(tv.stack_image(vol, 20, 32, 21, tv.stack_levels(vol, 21)), float)
+    assert flat.std() < one.std() * 0.8 and many.std() > flat.std() * 1.5
+    inside, outside = many[10:22, 10:22], np.r_[many[:6].ravel(), many[-6:].ravel()]
+    assert (inside.mean() - outside.mean()) / outside.std() > 3 * (
+        (one[10:22, 10:22].mean() - np.r_[one[:6].ravel(), one[-6:].ravel()].mean())
+        / np.r_[one[:6].ravel(), one[-6:].ravel()].std())                 # the square stands out much more
+    assert tv.stack_image(vol, 0, 32, 21).size == (32, 32)                  # a whole slab at the bottom too
+    lv = tv.levels(p, 21)
+    im, _, _ = tv.zoom_image(p, 20, 32, 2, 0.5, 0.5, lv, depth=21)
+    assert im.size == (32, 32)
+    frames = tv.gif_frames([(vol, 40)], 5, 30, step=10, size=32, depth=11)
+    assert len(frames) == 3
+
+
 def test_segmentations_seg_stack_and_overlay(tmp_path):
     import numpy as np
     import mrcfile

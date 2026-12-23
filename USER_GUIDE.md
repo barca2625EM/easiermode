@@ -479,6 +479,9 @@ example the reconstruction next to two denoising methods, up to 5 pictures) side
 small x next to a name takes it away again; when easymode segmented this tilt series (`<work>/segmented*/`),
 "Segmentation on top" paints each ticked feature in its own colour on every picture (XY at the slider's Z and
 XZ); the mouse wheel zooms in (all pictures together, full resolution), drag moves, double-click shows all;
+"Average" sets how many slices each XY picture is the mean of (1 to 51, default 5; the line next to it gives the
+slab thickness in nm; `[` and `]` change it): more slices = less noise, so thin layers such as myelin stand out,
+but things thinner than the slab blur together (the GIF below uses the same number);
 "Save GIF..." writes a looping GIF through Z (all versions side by side when comparing) to `<work>/gifs/`, e.g.
 for a talk. Untick "keep" for the bad ones: they
 are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. Need disk space? Its "Tidy up" card
