@@ -57,7 +57,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-WARP_VER=2.0.0dev41; EM_VER=1.2.7; TF_VER=2.15.1; MA_VER=0.3.0; TORCH_VER=2.8.0
+WARP_VER=2.0.0dev41; EM_VER=1.2.7; TF_VER=2.15.1; MA_VER=0.3.0; TORCH_VER=2.8.0; TAU_VER=0.6.0
 AT_URL=https://github.com/czimaginginstitute/AreTomo3/releases/download/v2.2.2/AreTomo3_2.2.2_07-11-2025.zip
 AT_BIN=AreTomo3_2.2.2_07-11-2025
 
@@ -170,7 +170,7 @@ fi
 want warp && echo "   1. envs/warp            warp $WARP_VER (CUDA 12.9 build)             ~13 GB"
 want easymode && echo "   2. envs/easymode        easymode $EM_VER, TensorFlow $TF_VER            ~5 GB"
 want AreTomo3 && echo "   3. AreTomo3/            AreTomo3 2.2.2 binary + its libraries (CUDA 12.8 runtime, cuFFT, libtiff...) + wrapper  ~0.3 GB"
-[ $MA = 1 ] && want miss-alignment && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
+[ $MA = 1 ] && want miss-alignment && echo "   4. envs/miss-alignment  miss-alignment $MA_VER, torch $TORCH_VER, torch-affine-utils $TAU_VER, torch-projectors cu129  ~11 GB (+ pretrained models ~30 MB in <repo>/models)"
 want cryoCARE && echo "   4b. envs/cryocare       cryoCARE 0.2.2, TensorFlow $TF_VER (denoise.method: cryocare)  ~5 GB"
 want IceCream && echo "   4c. envs/icecream       IceCream 0.4.0, torch 2.8.0 (denoise.method: icecream)  ~8 GB"
 echo "   5. VERSIONS.txt, logs/  (what was installed, full install logs)"
@@ -293,7 +293,9 @@ if [ $MA = 1 ] && want miss-alignment; then
   $P -m pip install "torch==$TORCH_VER" >> "$L/missalignment.log" 2>&1
   $P -m pip install torch-projectors --index-url https://warpem.github.io/torch-projectors/cu129/simple/ \
     >> "$L/missalignment.log" 2>&1
-  $P -m pip install "miss-alignment==$MA_VER" >> "$L/missalignment.log" 2>&1
+  # torch-affine-utils is not pinned by miss-alignment; 0.7.0 dropped the yx option of R() that miss-alignment
+  # 0.3.0 calls (TypeError: R() got an unexpected keyword argument 'yx' during alignment), so pin the one that works
+  $P -m pip install "miss-alignment==$MA_VER" "torch-affine-utils==$TAU_VER" >> "$L/missalignment.log" 2>&1
   $P -m pip show miss-alignment | grep -E '^(Name|Version)'
   # pretrained models (about 30 MB) for missalignment.mode: pretrained, into <repo>/models/missalignment
   if ls "$REPO"/models/missalignment/models/*/iter8/model.ckpt > /dev/null 2>&1; then
