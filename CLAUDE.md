@@ -50,6 +50,6 @@ file and any user request. In general:
 
 ## Where to look
 - `USER_GUIDE.md` — install and first run (by hand, Claude chat, or Claude Code)
-- `README.md` — command overview
+- `README.md` — short overview, GUI first; every option and command: `USER_GUIDE.md` section 8
 - `docs/TROUBLESHOOTING.md` — common failure modes and what easiermode does about them
 - `docs/glossary.md` — beginner glossary
