@@ -9,16 +9,21 @@ folder is listed and the file is shown; a file that is not a montage, e.g. a sin
 Pick a map and, for a file with several montages (a polygon map: one per lamella), which one.
 
 Tilt series: their stage positions (PACEtomo's *_tgts.txt, else the least tilted image of their .mdoc) are put on
-the map with the map's navigator item (.nav in the same folder). Click a marker or a name in the list to select it;
+the map with the map's navigator item (.nav in the same folder). "Fit to map" (on by default) then moves them all
+by the same small amount when PACEtomo's target pictures (*_tgt_NNN.mrc) show the map picture is off from the stage
+(mapfit.py); the line under the list says by how much, or why they were not moved. Click a marker or a name in the
+list to select it;
 double-click (or "Open in Tomograms") opens its tomogram, when the project has one.
 
 Mouse wheel: zoom; drag: move; double-click on the map: whole map; the sliders set the contrast; "Save PNG..."
 writes what is shown (with the markers when they are on). The map files are only read.
 """
 
+import math
 import os
 import threading
 
+from . import mapfit
 from . import mapview as mv
 
 VIEW_W, VIEW_H = 820, 560
@@ -98,6 +103,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
                                                                                                  padx=(16, 0))
     names_on = tk.BooleanVar(value=True)
     ttk.Checkbutton(row2, text='names', variable=names_on, command=lambda: redraw()).pack(side='left', padx=(6, 0))
+    fit_on = tk.BooleanVar(value=True)
+    ttk.Checkbutton(row2, text='Fit to map', variable=fit_on, command=lambda: fit_changed()).pack(side='left',
+                                                                                                  padx=(6, 0))
     info = tk.StringVar(value='')
     tk.Label(row2, textvariable=info, font=(FAM, 10), fg=GRAY, bg=bg).pack(side='left', padx=12)
 
@@ -117,6 +125,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         opn.state(['disabled'])
     tk.Label(side, text='green: has a tomogram\nyellow: no tomogram yet', font=(FAM, 9), fg=GRAY, bg=bg,
              justify='left').pack(anchor='w', pady=(4, 0))
+    fitmsg = tk.StringVar(value='')
+    tk.Label(side, textvariable=fitmsg, font=(FAM, 9), fg=GRAY, bg=bg, justify='left', wraplength=180).pack(
+        anchor='w', pady=(6, 0))
 
     row3 = tk.Frame(parent, bg=bg)
     row3.pack(fill='x', pady=(4, 0))
@@ -190,6 +201,8 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             mvar.set('')
             sbox['values'] = []
             set_marks([])
+            st.update(fit=None, marks0=[])
+            fitmsg.set('')
             message('No SerialEM montage maps (a .mrc with its .mdoc saying Montage = 1) in\n%s' % d)
             return
         nav = st['navs'].get(d, ({}, {}))[0]
@@ -268,6 +281,61 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         info.set('%d x %d px shown (binned %d)%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else ''))
         set_marks(marks)
         redraw()
+        start_fit(gen, p, sec, img, b, marks)
+
+    # ---- fit the markers to the map picture (mapfit) ----
+    def start_fit(gen, p, sec, img, b, marks):
+        st['marks0'], st['fit'] = marks, None
+        if not marks:
+            fitmsg.set('')
+            return
+        key = (p, sec, b)
+        if key in st.setdefault('fits', {}):
+            fitted(gen, st['fits'][key])
+            return
+        item = st['navs'].get(st.get('folder'), ({}, {}))[0].get((os.path.basename(p), sec))
+        fitmsg.set('Fit to map: comparing the target pictures with the map ...')
+
+        def job():
+            try:
+                r = mapfit.fit(img, b, marks, item, os.path.dirname(p)) if item else \
+                    {'ok': False, 'why': 'the map is not in the navigator'}
+            except Exception as e:
+                r = {'ok': False, 'why': 'error: %s' % e}
+            root.after(0, lambda: alive() and fitted(gen, r, key))
+        threading.Thread(target=job, daemon=True).start()
+
+    def fitted(gen, r, key=None):
+        if key:
+            st['fits'][key] = r
+        if gen != st['gen']:
+            return
+        st['fit'] = r
+        apply_fit()
+
+    def apply_fit():
+        r, m0 = st.get('fit'), st.get('marks0') or []
+        if r and r.get('ok') and fit_on.get():
+            st['marks'] = [(ts, c + r['dx'], rr + r['dy']) for ts, c, rr in m0]
+            ud, lr = r['down_um'], r['right_um']
+            fitmsg.set('Fit to map: points moved %.2f um %s, %.2f um %s to match the map (%d of %d target pictures '
+                       'agree). Grey dots: where the stage says.' % (abs(ud), 'down' if ud > 0 else 'up', abs(lr),
+                                                                     'right' if lr > 0 else 'left', r['agree'],
+                                                                     r['used']))
+        else:
+            st['marks'] = list(m0)
+            if r and r.get('ok'):
+                fitmsg.set('Fit to map is off: points where the stage says (the map would move them %.2f um).' %
+                           math.hypot(r['down_um'], r['right_um']))
+            elif r:
+                fitmsg.set('Points not moved: %s.' % r.get('why', ''))
+        redraw()
+
+    def fit_changed():
+        if st.get('fit') is None:
+            fitmsg.set('Fit to map: %s; open a map to use it.' % ('on' if fit_on.get() else 'off'))
+            return
+        apply_fit()
 
     # ---- tilt series markers and list ----
     def colour(ts):
@@ -436,6 +504,13 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             ox, oy = w // 2 - im.size[0] // 2, h // 2 - im.size[1] // 2
             boxes = []                                    # names drawn so far: a name that would cover one is left out
             pts = placed(ox, oy)
+            fr = st.get('fit')
+            if fr and fr.get('ok') and fit_on.get():
+                x0, y0, cw, ch, k = st['view']
+                for ts, c, rr in st.get('marks0') or []:
+                    if x0 <= c <= x0 + cw and y0 <= rr <= y0 + ch:
+                        x, y = ox + (c - x0) * k, oy + (rr - y0) * k
+                        cv.create_oval(x - 2, y - 2, x + 2, y + 2, fill='#9AA5B8', outline='')
             pts.sort(key=lambda m: m[0] != st['pick'])     # the picked one first: its name is always shown
             for ts, x, y in pts:
                 c = PICK if ts == st['pick'] else colour(ts)

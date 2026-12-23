@@ -502,6 +502,12 @@ each tilt series is a circle where it was taken (from PACEtomo's `*_tgts.txt`, e
 of its `.mdoc`): green = the project has a tomogram of it, yellow = not yet. Click a circle or a name in the list
 to find it; double-click (or "Open in Tomograms") opens its tomogram in the Tomograms tab. Mouse wheel zooms, drag
 moves, "Save PNG..." writes what is shown (with the circles when "Tilt series" is ticked), e.g. for a figure.
+"Fit to map" (on by default): on some maps the picture is a little off from the stage (seen: up to about 0.6 um),
+so all circles sit off their real place by the same amount. PACEtomo saves a picture of each target
+(`*_tgt_NNN.mrc`); the tab looks for each of them on the map near its circle (a second or two per map) and, when
+enough of them agree on one shift, moves all circles by it. The line under the list says by how much (grey dots:
+where the stage says), or why the circles were not moved (too few target pictures, they do not agree, or a grid map
+too coarse to compare). Untick it to see the stage positions.
 The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
 
 Only want to look, without the tools (another lab, a laptop)? "Viewer only" in the Setup window
