@@ -51,6 +51,12 @@ def test_conda_found_from_conda_exe(tmp_path):
     assert sg.find_conda({'CONDA_EXE': str(base / 'bin' / 'conda'), 'PATH': ''}, str(tmp_path)) == str(base)
 
 
+def test_command_viewer_only():
+    c = sg.command('/x/easiermode', apply=True, viewer=True)
+    assert c[2:4] == ['--apply', '--viewer-only'] and '--tools' not in c
+    assert '--viewer-only' not in sg.command('/x/easiermode', apply=True)
+
+
 def test_command():
     c = sg.command(sg.REPO, False, False, None)
     assert c == ['bash', os.path.join(sg.REPO, 'scripts', 'easy_install.sh'), '--folder', sg.REPO]

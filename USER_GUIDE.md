@@ -472,6 +472,12 @@ easiermode status --config $P
 - denoised: `<work>/denoised_<method>/`; segmentations: `<work>/segmented/` (or your output folders)
 
 Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
+The Projects tab of `easiermode gui` (it opens there) lists the projects you worked on, newest first, with the
+last run, the number of tomograms and the raw data folder; double-click one and the Project, Post, Maps and
+Tomograms tabs all use it (its raw data folder comes from its `easiermode.yaml`). Projects made before, or on
+another computer: "Add a project..." (one working folder) or "Look for projects in a folder..." (that folder and
+one level down). "Remove from the list" only takes it out of the list; nothing is deleted. The list is
+`~/.easiermode/recent_projects.txt`.
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Click one for a large view; there "+ add a version to compare" puts more versions (for
@@ -498,8 +504,9 @@ to find it; double-click (or "Open in Tomograms") opens its tomogram in the Tomo
 moves, "Save PNG..." writes what is shown (with the circles when "Tilt series" is ticked), e.g. for a figure.
 The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
 
-Only want to look, without the tools (another lab, a laptop)? `bash scripts/easy_install.sh --viewer-only`
-installs just the easiermode env; then `easiermode view <working folder or raw folder>` opens the Maps and
+Only want to look, without the tools (another lab, a laptop)? "Viewer only" in the Setup window
+(`bash scripts/setup_gui.sh`), or `bash scripts/easy_install.sh --viewer-only --apply`, installs just the
+easiermode env (about 1 GB, 3 min). Then "Open the viewer" there, or `easiermode view <working folder or raw folder>`, opens the Maps and
 Tomograms tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the Tomograms tab
 writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder).
 
@@ -744,7 +751,7 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n or cryocare), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
-| `gui` | the window: Tools, Project, Post, Maps and Tomograms tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
+| `gui` | the window: Tools, Projects, Project, Post, Maps and Tomograms tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
 | `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps and Tomograms tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |

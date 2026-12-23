@@ -20,6 +20,7 @@ import sys
 import threading
 
 from . import config as cfgmod
+from . import projects
 from .setup_gui import failure_reason
 
 
@@ -770,6 +771,7 @@ def main(work=None):
             return
         out.delete('1.0', 'end')
         out.insert('end', 'Loaded the settings of %s\n' % p)
+        projects.add(var['work'].get().strip())
 
     ttk.Button(btn, text='Make the commands', command=show_commands).pack(side='left')
     ttk.Button(btn, text='Copy', command=copy_all).pack(side='left', padx=6)
@@ -827,6 +829,7 @@ def main(work=None):
         why = failure_reason(text) if code else ''
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
+            projects.add(var['work'].get().strip())            # it is a project now (Projects tab)
             if why:
                 psay('== most likely cause: %s\n== Fix it and press Run again: finished steps are not redone. '
                      '"Copy" copies this box for whoever helps. ==\n' % why)
@@ -1090,7 +1093,7 @@ def main(work=None):
 
     # ---------------- Tomograms tab ----------------
     # ---------------- Maps tab (before Tomograms: a map leads to its tomograms) ----------------
-    from . import map_gui, tomo_gui
+    from . import map_gui, projects_gui, tomo_gui
     maps_show = map_gui.build_tab(root, nb, tk, ttk, filedialog, messagebox, FAM,
                                   src=lambda: map_gui.project_src(var['work'].get().strip()),
                                   on_ts=lambda ts: tomo_show.open_ts(ts), have=lambda: tomo_show.names())
@@ -1103,9 +1106,33 @@ def main(work=None):
         maps_show(path)
     tomo_show.goto_maps = goto_maps
 
+    # ---------------- Projects tab (second, after Tools: where you start) ----------------
+    def tab_named(name):
+        """The tab whose title is name, or starts with 'name:' ('Project' -> 'Project: make and run')."""
+        for t in nb.tabs():
+            if nb.tab(t, 'text').split(':')[0] == name:
+                return t
+
+    def open_project(w):
+        var['work'].set(w)
+        load_existing()
+        nb.select(tab_named('Project'))
+
+    def new_project():
+        for k, val in DEFAULTS.items():
+            var[k].set(val)
+        out.delete('1.0', 'end')
+        out.insert('end', 'A new project: give the raw data folder and a NEW working folder, then the optics.\n')
+        nb.select(tab_named('Project'))
+    projects_show = projects_gui.build(root, nb, tk, ttk, filedialog, messagebox, page, card, open_project,
+                                       new_project)
+    nb.insert(1, nb.tabs()[-1])                 # the tab goes second, right after Tools
+
     def tab_changed(e):
-        name = nb.tab(nb.select(), 'text')
-        if name == 'Project':
+        name = nb.tab(nb.select(), 'text').split(':')[0]          # 'Project: make and run' -> 'Project'
+        if name == 'Projects':
+            projects_show()
+        elif name == 'Project':
             proj_refresh()
         elif name == 'Post':
             on_post_tab()
@@ -1116,6 +1143,6 @@ def main(work=None):
             tomo_show()
     nb.bind('<<NotebookTabChanged>>', tab_changed, add='+')
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
-        nb.select(1)                # set up already: start at Project (Tools stays the first tab)
+        nb.select(tab_named('Project') if work else tab_named('Projects'))    # set up already (Tools stays first)
     root.mainloop()
     return 0

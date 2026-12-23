@@ -217,11 +217,14 @@ def machine(environ=None):
     return site, gpu or 'no GPU', note
 
 
-def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=None):
-    """argv of scripts/easy_install.sh for these settings (tools: a finished tool install to use instead)."""
+def command(folder, no_ma=False, apply=False, conda_base=None, site=None, tools=None, viewer=False):
+    """argv of scripts/easy_install.sh for these settings (tools: a finished tool install to use instead;
+    viewer: only the easiermode env, no tools, to look at maps and tomograms)."""
     a = ['bash', os.path.join(REPO, 'scripts', 'easy_install.sh')]
     if apply:
         a.append('--apply')
+    if viewer:
+        a.append('--viewer-only')
     a += ['--folder', os.path.abspath(os.path.expanduser(folder or REPO))]
     if site:
         a += ['--site', site]
@@ -426,7 +429,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     # -- card 1: install / connect --
     _, c1 = card('Install or connect')
     tk.Label(c1, text='First time? Just press "Install everything (automatic)" below: it checks, asks once, then '
-                      'installs and connects everything. The folder: a new (empty) one gets easiermode and all '
+                      'installs and connects everything. Only want to LOOK at maps and tomograms (no tools)? Press '
+                      '"Viewer only". The folder: a new (empty) one gets easiermode and all '
                       'tools (30-60 min, about 40 GB, internet; no GPU needed); your lab\'s easiermode folder is '
                       'only connected (about 3 min). Finished steps are skipped; keep this window open until Done.',
              font=FONT, bg='white', justify='left', wraplength=860).grid(row=0, column=0, columnspan=3, sticky='w',
@@ -572,7 +576,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         return s
 
     def settings():
-        return (folder.get().strip(), bool(no_ma.get()))
+        return (folder.get().strip(), bool(no_ma.get()), bool(run.get('viewer')))
 
     def start(apply):
         s = show_state()
@@ -583,7 +587,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             status.set('Fix this first: ' + bad[0])
             return False
         argv = command(folder.get().strip(), no_ma.get(), apply, find_conda(),
-                       tools=other_tools(folder.get().strip()))   # workstation/hpc: found by itself
+                       tools=None if run.get('viewer') else other_tools(folder.get().strip()),
+                       viewer=bool(run.get('viewer')))
         if apply:
             open_log()
         say('$ %s\n' % ' '.join(argv))
@@ -693,7 +698,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         end_timer()
         if apply:
             close_log()
-            if code == 0:
+            if code == 0 and run.get('viewer'):
+                show_state()
+                status.set('Done: the viewer is installed. "Open the viewer", or in a terminal: conda activate '
+                           'easiermode, then easiermode view <working folder or map folder>. To make tomograms '
+                           'later: "Install everything (automatic)".')
+            elif code == 0:
                 auto_btn.config(text='Install everything (automatic)')
                 show_state()
                 show_inuse()
@@ -724,12 +734,22 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
             set_busy(False)
             return
         s = show_state()
+        if run.get('viewer'):
+            if not messagebox.askokcancel('Install the viewer?', 'This makes only the easiermode conda environment '
+                                          '(about 1 GB, 3 min, internet), no tools: enough to LOOK at SerialEM '
+                                          'maps and tomograms (easiermode view), not to make tomograms.\n\nKeep '
+                                          'this window open until it says Done.'):
+                status.set('Not installed (cancelled). Nothing was changed.')
+                return
+            start(True)
+            return
         todo = [title for key, title, _ in STEPS if s[key][0] != 'done']
         if not messagebox.askokcancel('Install?', 'This does:\n\n  %s\n\n%s\n\nKeep this window open until it says '
                                       'Done (closing it stops the install; run it again to continue).' % (
                                           '\n  '.join(todo) or 'nothing (all done)',
                                           'The tools take 30-60 min and about 35 GB.' if s['tools'][0] != 'done'
                                           else 'About 3 minutes.')):
+            status.set('Not installed (cancelled). Nothing was changed.')
             return
         start(True)
 
@@ -739,12 +759,12 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                                                                'kept; run it again later to continue.'):
             os.killpg(pr.pid, signal.SIGTERM)
 
-    def open_full():
+    def open_full(what='gui'):
         exe = os.path.join(env_path(find_conda()) or '', 'bin', 'easiermode')
         if not os.path.isfile(exe):
             status.set('easiermode is not installed yet.')
             return
-        subprocess.Popen([exe, 'gui'], cwd=os.path.expanduser('~'), start_new_session=True)
+        subprocess.Popen([exe, what], cwd=os.path.expanduser('~'), start_new_session=True)
 
     def set_busy(b):
         auto_btn.config(state='disabled' if b else 'normal')
@@ -752,6 +772,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         inst_btn.config(state='normal' if (run['checked'] and not b) else 'disabled')
         stop_btn.config(state='normal' if b else 'disabled')
         open_btn.config(state='normal' if (env_path(find_conda()) and not b) else 'disabled')
+        view_btn.config(state='normal' if (env_path(find_conda()) and not b) else 'disabled')
+        viewer_btn.config(state='disabled' if b else 'normal')
         for tb in tool_btns:
             tb.config(state='disabled' if b else 'normal')
 
@@ -761,23 +783,38 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         if all(s[k][0] == 'done' for k, _, _ in STEPS):
             status.set('Everything is installed and connected already. To update one tool: "Tools in use now" above.')
             return
+        run['viewer'] = False
         run['auto'] = True
         if not start(False):                    # stopped before it began (e.g. no conda)
+            run.pop('auto', None)
+
+    def viewer_only():
+        """Only the easiermode env, no tools: check, then confirm and install (as the automatic button)."""
+        run['viewer'] = True
+        run['auto'] = True
+        if not start(False):
             run.pop('auto', None)
 
     ttk.Style().configure('Big.TButton', font=BOLD, padding=(12, 6))
     auto_btn = ttk.Button(bar, text='Install everything (automatic)', style='Big.TButton', command=automatic)
     auto_btn.pack(side='left', padx=(0, 12))
-    chk_btn = ttk.Button(bar, text='Check (changes nothing)', command=lambda: start(False))
-    chk_btn.pack(side='left')
+    viewer_btn = ttk.Button(bar, text='Viewer only (1 GB, 3 min)', command=viewer_only)
+    viewer_btn.pack(side='left', padx=(0, 12))
+    bar = tk.Frame(c2, bg='white')                       # the other buttons on a second row
+    bar.grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
+    chk_btn = ttk.Button(bar, text='Check (changes nothing)', command=lambda: (run.update(viewer=False),
+                                                                             start(False)))
+    chk_btn.pack(side='left')                            # (status line below: row 4)
     inst_btn = ttk.Button(bar, text='Install', command=install)
     inst_btn.pack(side='left', padx=6)
     stop_btn = ttk.Button(bar, text='Stop', command=stop)
     stop_btn.pack(side='left')
     open_btn = ttk.Button(bar, text='Open the full easiermode window', command=open_full)
     open_btn.pack(side='left', padx=6)
+    view_btn = ttk.Button(bar, text='Open the viewer', command=lambda: open_full('view'))
+    view_btn.pack(side='left')
     tk.Label(c2, textvariable=status, font=FONT, fg='#4C7DF0', bg='white', justify='left', wraplength=960).grid(
-        row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     def describe(*a):
         st = show_state()

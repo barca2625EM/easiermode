@@ -16,9 +16,9 @@ import shutil
 import subprocess
 import threading
 
+from . import projects
 from . import tomoview as tv
 
-RECENT = os.path.join('~', '.easiermode', 'recent_projects.txt')
 CELL = 220          # thumbnail size (px)
 MAX_PANELS = 5      # versions side by side in the large view
 DEPTHS = (1, 3, 5, 7, 11, 15, 21, 31, 51)   # Average: slices per XY picture
@@ -27,26 +27,12 @@ SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
 
 
 def recent_projects():
-    """Project folders used before (newest first), from ~/.easiermode/recent_projects.txt."""
-    try:
-        lines = open(os.path.expanduser(RECENT)).read().splitlines()
-    except OSError:
-        return []
-    return [l.strip() for l in lines if l.strip()]
+    """Project folders used before (newest first): projects.recent()."""
+    return projects.recent()
 
 
 def add_recent(work):
-    work = os.path.abspath(os.path.expanduser(work or ''))
-    if not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
-        return
-    old = [p for p in recent_projects() if p != work]
-    p = os.path.expanduser(RECENT)
-    try:
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, 'w') as fh:
-            fh.write('\n'.join([work] + old[:19]) + '\n')
-    except OSError:
-        pass
+    projects.add(work)
 
 
 def sort_key(how, metrics, choice):
@@ -862,7 +848,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         w = work_var.get().strip()
         add_recent(w)
         wbox['values'] = recent_projects()
-        if not wvar.get().strip() and (w or wbox['values']):
+        if w and w != st.get('followed'):              # another project was opened (Projects / Project tab)
+            st['followed'] = w
+            wvar.set(w)
+        elif not wvar.get().strip() and (w or wbox['values']):
             wvar.set(w or wbox['values'][0])
         if wvar.get().strip() != st['shown']:
             st['shown'] = wvar.get().strip()

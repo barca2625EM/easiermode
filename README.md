@@ -35,7 +35,8 @@ git clone https://github.com/barca2625EM/easiermode.git <folder>/easiermode
 bash <folder>/easiermode/scripts/setup_gui.sh
 ```
 
-Press **"Install everything (automatic)"** (30-60 min). Without a desktop:
+Press **"Install everything (automatic)"** (30-60 min), or **"Viewer only"** (1 GB, 3 min) to only look at
+maps and tomograms, e.g. on a laptop. Without a desktop:
 `bash <folder>/easiermode/scripts/easy_install.sh --apply`.
 
 ## Use it
@@ -48,12 +49,13 @@ easiermode gui
 | Tab | |
 |---|---|
 | **Tools** | the tools in use; install or update them |
+| **Projects** | the projects you worked on; double-click one to continue it (all tabs use it) |
 | **Project** | raw data folder, new working folder, pixel size, dose, options; **Dry-run**, then **Run** |
 | **Post** | denoise, segment or destripe finished tomograms |
 | **Maps** | SerialEM maps with the tilt series on them |
 | **Tomograms** | look at the results, keep or exclude, GIFs, tidy up |
 
-Only looking, without the tools: install with `--viewer-only`, then `easiermode view <working folder>`.
+Viewer only: the Setup window's **"Open the viewer"**, or `easiermode view <working folder>`.
 
 ## Prefer the command line? Give the guide to your AI assistant
 
