@@ -22,7 +22,8 @@ import threading
 from . import mapview as mv
 
 VIEW_W, VIEW_H = 820, 560
-MAX_SIZE = 4096          # stitched maps are binned to this longest side (enough to zoom in a few times)
+MAX_SIZE = 4096          # stitched maps are binned to this longest side; zoomed in, the part shown is read again
+ZOOM_PX = 8              # the most zoom: one pixel of the file is this many screen pixels
 HAVE, NOT = '#3BB273', '#F2C14E'     # marker colours: tomogram in the project / not (yet)
 PICK = '#FF5A5A'
 
@@ -319,6 +320,12 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         H, W = st['img'].shape
         return min(width / float(W), height / float(H)) * st['zoom']
 
+    def max_zoom(width, height):
+        """Zoom in until one pixel of the file is ZOOM_PX screen pixels (at least 16x)."""
+        b = st.get('src', (None, 0, 1))[2]
+        H, W = st['img'].shape
+        return max(16.0, ZOOM_PX * b / min(width / float(W), height / float(H)))
+
     def picture(width, height, k=None):
         """What the canvas (width x height) shows: the part of the map at the current zoom; zoomed in, it fills the
         canvas (also for a long, narrow lamella map). k given (Save PNG): the part shown now, at k screen pixels
@@ -442,7 +449,10 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
                         cv.create_text(x + r + 3, y, text=ts, fill=c, anchor='w', font=(FAM, 9, 'bold'),
                                        tags=('mark', 'ts=' + ts))
         if st['zoom'] > 1:
-            cv.create_text(10, 10, text='zoom %.1fx' % st['zoom'], fill='#DCE6FD', anchor='nw', font=(FAM, 10))
+            px = st['view'][4] / float(st.get('src', (None, 0, 1))[2])
+            cv.create_text(10, 10, text='zoom %.1fx  (%s)' % (st['zoom'], '%.1f screen px per file pixel' % px
+                                                              if px >= 1 else '1 screen px = %.1f file pixels' % (1 / px)),
+                           fill='#DCE6FD', anchor='nw', font=(FAM, 10))
 
     def under(e):
         """The tilt series of the marker under the mouse, or None."""
@@ -457,8 +467,8 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             return
         up = getattr(e, 'num', 0) == 4 or getattr(e, 'delta', 0) > 0
         z0 = st['zoom']
-        z1 = min(16.0, max(1.0, z0 * (1.25 if up else 0.8)))
         w, h = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
+        z1 = min(max_zoom(w, h), max(1.0, z0 * (1.25 if up else 0.8)))
         H, W = st['img'].shape
         x0, y0, cw, ch, k0 = st['view']            # the point under the mouse stays under it
         ox, oy = w / 2.0 - cw * k0 / 2.0, h / 2.0 - ch * k0 / 2.0
