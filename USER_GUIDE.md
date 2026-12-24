@@ -128,7 +128,7 @@ Each dataset (project):
 | not CUI / not export-controlled | yes | required |
 | raw data folder of THIS dataset | `/data/raw/20261116_x` | the folder with the .mdoc and movie files; differs per project |
 | working folder (new) | `/scratch/<you>/proj1` | your own space, outside the raw data; created by `init`; about 11 GB per tilt series; on the HPC it must be on storage the compute nodes see |
-| microscope and camera | Krios + Gatan K3, TIFF | easiermode is built and tested for this only. Anything else (Falcon, `.eer`/`.mrc` movies, Tomography 5): say it is not tested |
+| microscope and camera | Krios + Gatan K3, TIFF, SerialEM + PACEtomo | easiermode is built and tested for this only. Anything else (SerialEM without PACEtomo, Falcon, `.eer`/`.mrc` movies, Tomography 5 / EPU): say it is not tested |
 | tilt axis | -84.2 / a number / measure | ALWAYS ask, with the choices below |
 | pixel size of the frames (A/px) | 0.925 | example: Krios + K3 super-resolution |
 | exposure per TILT (e/A^2) | 3.7 | dose of ONE tilt image, not per frame, not total |
@@ -626,10 +626,16 @@ folder and `<easiermode>` the folder you cloned.
 
 ### 8a. Limits
 
-- **Built and tested for a Gatan K3 camera (super-resolution, TIFF movies) with SerialEM.** Other cameras and
-  formats (Falcon `.mrc` or `.eer`, Thermo Fisher Tomography 5) are not tested yet: easiermode warns when it
-  sees them, and the gain, pixel binning, EER frame grouping and tilt axis may then be wrong. The tilt axis
-  differs between microscopes: for other data easiermode stops and asks for `--tilt-axis <degrees>`.
+- **Tested only with tilt series collected with SerialEM + PACEtomo on a Gatan K3 camera (super-resolution,
+  TIFF movies, `.dm4` gain).** Everything else is not tested in this version:
+  - SerialEM without PACEtomo: making tomograms should work (it reads the `.mdoc` files), but this was not tried.
+    In the Maps tab the tilt series are placed from their `.mdoc` (no `*_tgts.txt`), and "Fit to map" and
+    "View pictures" need PACEtomo's target and View pictures.
+  - Thermo Fisher Tomography 5 / EPU: other file names, gain files and metadata, and no SerialEM navigator (`.nav`),
+    so linking the movies may fail and the Maps tab cannot place the tilt series.
+  - Falcon `.mrc` or `.eer` movies: easiermode warns when it sees them; the gain, pixel binning, EER frame grouping
+    and tilt axis may then be wrong.
+  The tilt axis differs between microscopes: for other data easiermode stops and asks for `--tilt-axis <degrees>`.
 - **Not for people who already use easymode on their own** (in the same user account). easymode keeps its
   settings in `~/easymode/settings.txt`, and easiermode sets the AreTomo3 there to its own; your own easymode
   runs would then use a different AreTomo3 without telling you. Use easymode directly instead, or easiermode

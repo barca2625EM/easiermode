@@ -24,9 +24,12 @@ It is an independent helper; it is not part of easymode or made by its authors.
 
 ## What you need
 
-Linux with an NVIDIA GPU (workstation or HPC), `conda`, about 40 GB, plus about 11 GB per tilt series. Tested
-with SerialEM and a Gatan K3 camera. Already using easymode yourself in the same account? Read `USER_GUIDE.md` 8a
-first.
+Linux with an NVIDIA GPU (workstation or HPC), `conda`, about 40 GB, plus about 11 GB per tilt series.
+
+**Tested data (this version): only tilt series collected with SerialEM + PACEtomo on a Gatan K3 camera (TIFF
+movies).** Other data (SerialEM without PACEtomo, Thermo Fisher Tomography 5 / EPU, Falcon `.eer` or `.mrc`
+movies) is not tested and may not work; `USER_GUIDE.md` 8a says what to expect. Already using easymode yourself in
+the same account? Read `USER_GUIDE.md` 8a first.
 
 ## Install (once)
 
