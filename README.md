@@ -1,5 +1,9 @@
 # easiermode
 
+> With deep respect, and a properly brewed cup of tea, to the authors of [easymode](#built-on) (M.G.F. So-Last,
+> T. Hale, A. Burt and M. Allegretti). They did the hard bit; we merely added some buttons and, admittedly, a
+> rather cheeky name. "easiermode" is not a claim to be better than easymode. Sorry about the name.
+
 easiermode makes [easymode](#built-on) easier to use: from raw cryo-ET tilt-series movies to denoised (and
 segmented) tomograms, **in one window**.
 
