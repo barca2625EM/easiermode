@@ -38,6 +38,18 @@ DENOISE_HELP = {'off': 'no denoising',
                 'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
                 'ddw': 'DeepDeWedge, pretrained',
                 'n2n': 'noise2noise, pretrained (needs half maps)'}
+DENOISE_ORDER = ('cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
+
+
+def method_text(text):
+    """'icecream, iso' / 'off' / '' -> ['icecream', 'iso'] (known methods, ticked order, no doubles)."""
+    out = []
+    for m in re.split(r'[\s,]+', str(text or '')):
+        if m in DENOISE_ORDER and m not in out:
+            out.append(m)
+    return out
+
+
 MISSALIGN = ('off', 'pretrained', 'train')
 MISSALIGN_HELP = {'off': 'AreTomo3 alignment only (fastest)',
                   'pretrained': 'pretrained models: better alignment, about +2 h GPU',
@@ -192,14 +204,14 @@ def commands(v):
         a += ['--site', v['site']]
     if v['tools_root'].strip():
         a += ['--tools-root', q(v['tools_root'].strip())]
-    a += ['--missalignment', v['missalignment'], '--denoise', v['denoise']]
+    a += ['--missalignment', v['missalignment'], '--denoise', ','.join(method_text(v['denoise'])) or 'off']
     feats = ','.join(split_features(v['features']))
     a += ['--segment', feats if v['segment'] else 'off']
     run = ' '.join(a)
     conf = q(os.path.join(work, 'easiermode.yaml'))
     post = 'easiermode post --config %s' % conf
-    if v['denoise'] != 'off':
-        post += ' --method %s' % v['denoise']
+    if method_text(v['denoise']):
+        post += ' --method %s' % ','.join(method_text(v['denoise']))
     return {'run': run, 'run_apply': run + ' --apply', 'post': post, 'post_apply': post + ' --apply',
             'status': 'easiermode status --config %s' % conf}
 
@@ -223,7 +235,9 @@ def from_config(path):
     v['site'] = str(c.get('site') or '') if c.get('site') in cfgmod.SITE_NAMES else ''
     ma = (c.get('missalignment') or {}).get('mode')
     v['missalignment'] = ma if ma in MISSALIGN else 'off'
-    v['denoise'] = d.get('method') if d.get('enabled') and d.get('method') in DENOISE else 'off'
+    ms = d.get('method')
+    ms = method_text(','.join(map(str, ms)) if isinstance(ms, (list, tuple)) else ms) if d.get('enabled') else []
+    v['denoise'] = ','.join(ms) or 'off'
     v['segment'] = bool(s.get('enabled'))
     feats = s.get('features') or ['membrane']
     v['features'] = ','.join(map(str, feats)) if isinstance(feats, (list, tuple)) else str(feats)
@@ -254,6 +268,8 @@ def post_check(work, p):
         bad.append('working folder: no easiermode.yaml there (make the project first: Project tab)')
     if not p['p_denoise_on'] and not p['p_segment'] and not p['p_destripe']:
         bad.append('nothing to do: tick Denoise, Segment or Destripe')
+    if (p['p_denoise_on'] or p['p_destripe']) and not method_text(p['p_method']):
+        bad.append('denoise: tick at least one method')
     if p['p_segment'] and not split_features(p['p_features']):
         bad.append('segmentation: tick at least one feature')
     bad += ['segmentation: %r is not an easymode feature name' % f for f in split_features(p['p_features'])
@@ -276,7 +292,8 @@ def post_commands(work, p):
     """[post command] (+ [destripe command]) for the Post tab, each without --apply."""
     q = shlex.quote
     conf = q(os.path.join(work.strip().rstrip('/'), 'easiermode.yaml'))
-    a = ['easiermode', 'post', '--config', conf, '--method', p['p_method']]
+    ms = method_text(p['p_method']) or ['cryocare']
+    a = ['easiermode', 'post', '--config', conf, '--method', ','.join(ms)]
     a += ['--denoise'] if p['p_denoise_on'] else ['--no-denoise']
     if p['p_segment']:
         a += ['--segment', '--features', ','.join(split_features(p['p_features'])), '--segment-input',
@@ -289,7 +306,7 @@ def post_commands(work, p):
         a += ['--ts'] + [q(n) for n in p['p_ts'].split()]
     out = [' '.join(a)] if p['p_denoise_on'] or p['p_segment'] else []    # destripe alone: no post run
     if p['p_destripe']:
-        out.append('easiermode destripe --config %s --method %s' % (conf, p['p_method']))
+        out += ['easiermode destripe --config %s --method %s' % (conf, m) for m in ms]
     return out
 
 
@@ -464,6 +481,50 @@ def main(work=None):
         ttk.Label(box, text='other:').grid(row=r, column=0, sticky='e')
         ttk.Entry(box, textvariable=other, width=40).grid(row=r, column=1, columnspan=3, sticky='w')
         other.trace_add('write', to_text)
+        text_var.trace_add('write', from_text)
+        from_text()
+        return box
+
+    def method_picker(parent, text_var, allow_off=True):
+        """Check boxes for the denoise methods (several at once), kept in text_var as 'a,b' in the order they were
+        ticked ('off' when none and allow_off); several run one after the other, in that order."""
+        box = ttk.Frame(parent)
+        on = {m: tk.BooleanVar(value=False) for m in DENOISE_ORDER}
+        num = {m: ttk.Label(box, text='', width=3, style='Hint.TLabel') for m in DENOISE_ORDER}
+        order_lab = ttk.Label(box, text='', style='Hint.TLabel')
+        busy = [False]
+
+        def show(ms):
+            for m in DENOISE_ORDER:
+                num[m].config(text='%d.' % (ms.index(m) + 1) if m in ms and len(ms) > 1 else '')
+            order_lab.config(text='no denoising' if not ms else 'output: denoised_%s/' % ms[0] if len(ms) == 1 else
+                             'runs one after the other, in this order: %s (each into its own denoised_<method>/; '
+                             'one GPU job at a time)' % ' -> '.join(ms))
+
+        def ticked(m):
+            if busy[0]:
+                return
+            ms = [x for x in method_text(text_var.get()) if on[x].get()]
+            if on[m].get() and m not in ms:
+                ms.append(m)
+            busy[0] = True
+            text_var.set(','.join(ms) or ('off' if allow_off else ''))
+            busy[0] = False
+            show(ms)
+
+        def from_text(*a):
+            if busy[0]:
+                return
+            ms = method_text(text_var.get())
+            for m in DENOISE_ORDER:
+                on[m].set(m in ms)
+            show(ms)
+        for i, m in enumerate(DENOISE_ORDER):
+            ttk.Checkbutton(box, text=m, variable=on[m], command=lambda m=m: ticked(m)).grid(row=i, column=0,
+                                                                                            sticky='w')
+            num[m].grid(row=i, column=1, sticky='w')
+            ttk.Label(box, text=DENOISE_HELP[m], style='Hint.TLabel').grid(row=i, column=2, sticky='w', padx=(4, 0))
+        order_lab.grid(row=len(DENOISE_ORDER), column=0, columnspan=3, sticky='w', pady=(2, 0))
         text_var.trace_add('write', from_text)
         from_text()
         return box
@@ -708,12 +769,8 @@ def main(work=None):
     ma_hint.grid(row=1, column=2, columnspan=2, sticky='w', padx=(10, 0))
     var['missalignment'].trace_add('write', lambda *a: ma_hint.config(
         text=MISSALIGN_HELP.get(var['missalignment'].get(), '')))
-    ttk.Label(cp, text='Denoise').grid(row=2, column=0, sticky='w', pady=2)
-    ttk.Combobox(cp, textvariable=var['denoise'], values=DENOISE, width=16, state='readonly').grid(
-        row=2, column=1, sticky='w')
-    dn_hint = ttk.Label(cp, text=DENOISE_HELP['off'], style='Hint.TLabel')
-    dn_hint.grid(row=2, column=2, columnspan=2, sticky='w', padx=(10, 0))
-    var['denoise'].trace_add('write', lambda *a: dn_hint.config(text=DENOISE_HELP.get(var['denoise'].get(), '')))
+    ttk.Label(cp, text='Denoise').grid(row=2, column=0, sticky='nw', pady=2)
+    method_picker(cp, var['denoise']).grid(row=2, column=1, columnspan=3, sticky='w', pady=2)
     ttk.Label(cp, text='Segmentation').grid(row=3, column=0, sticky='nw', pady=(6, 2))
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
@@ -747,7 +804,7 @@ def main(work=None):
                 '# 2. Run everything (link, motion/CTF, alignment, tomograms%s%s)\n%s\n\n'
                 '# Later, to (re)do only denoising / segmentation on the finished tomograms:\n%s\n%s\n\n'
                 '# Progress in a terminal (also at the bottom of this tab):\n%s\n') % (
-            env, c['run'], ', denoise' if v['denoise'] != 'off' else '',
+            env, c['run'], ', denoise' if method_text(v['denoise']) else '',
             ', segment' if v['segment'] else '', c['run_apply'], c['post'], c['post_apply'], c['status'])
         out.insert('end', text)
 
@@ -862,7 +919,8 @@ def main(work=None):
                 'submit.' % (
                     {'pretrained': ', + about 2 h for MissAlignment (pretrained)',
                      'train': ', + DAYS of GPU for MissAlignment training'}.get(v['missalignment'], ''),
-                    ', + about 3 min per tomogram for denoising' if v['denoise'] != 'off' else ''))
+                    (', + denoising (%s, one after the other; trained methods take hours, see the plan)'
+                     % ', '.join(method_text(v['denoise']))) if method_text(v['denoise']) else ''))
         if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
                                       'is open; closing the window stops it (finished steps are kept; the same Run '
                                       'continues).' % (c, '\n'.join(plan), cost)):
@@ -898,13 +956,8 @@ def main(work=None):
                        'starts it here after a dry-run of the same settings.', style='Hint.TLabel').grid(
         row=1, column=1, columnspan=2, sticky='w')
     _, cn = card(qbody, 'Denoise')
-    mrow = ttk.Frame(cn)
-    mrow.pack(fill='x')
-    ttk.Label(mrow, text='Method').pack(side='left', padx=(0, 10))
-    ttk.Combobox(mrow, textvariable=var['p_method'], values=METHODS, width=18, state='readonly').pack(side='left')
-    pdn_hint = ttk.Label(mrow, text=DENOISE_HELP[var['p_method'].get()], style='Hint.TLabel')
-    pdn_hint.pack(side='left', padx=10)
-    var['p_method'].trace_add('write', lambda *a: pdn_hint.config(text=DENOISE_HELP.get(var['p_method'].get(), '')))
+    ttk.Label(cn, text='Method (tick one or more; several run one after the other)').pack(anchor='w')
+    method_picker(cn, var['p_method'], allow_off=False).pack(anchor='w', pady=(2, 0))
     ttk.Checkbutton(cn, text='Denoise now (output denoised_<method>/; tomograms already there are kept)',
                     variable=var['p_denoise_on']).pack(anchor='w', pady=(4, 0))
     ttk.Checkbutton(cn, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
@@ -914,7 +967,7 @@ def main(work=None):
     srow.pack(fill='x')
     ttk.Checkbutton(srow, text='Segment', variable=var['p_segment']).pack(side='left')
     ttk.Label(srow, text='   on the').pack(side='left')
-    ttk.Radiobutton(srow, text='denoised (method above)', value='denoised', variable=var['p_seg_input']).pack(
+    ttk.Radiobutton(srow, text='denoised (first method above)', value='denoised', variable=var['p_seg_input']).pack(
         side='left', padx=4)
     ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
     ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
@@ -1073,8 +1126,8 @@ def main(work=None):
             return
         if c['features']:
             var['p_features'].set(c['features'])
-        if c['denoise'] in METHODS:
-            var['p_method'].set(c['denoise'])
+        if method_text(c['denoise']):
+            var['p_method'].set(','.join(method_text(c['denoise'])))
 
     def on_close():
         prs = [x for x in (run['proc'], prun['proc']) if x and x.poll() is None]

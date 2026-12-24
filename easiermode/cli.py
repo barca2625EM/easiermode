@@ -33,6 +33,20 @@ def cmd_setup(args):
                      models=args.models, apply=args.apply, replace=args.replace, partition=args.partition)
 
 
+def _methods_arg(text):
+    """--method: one denoise method or several with commas (icecream,cryocare_icecream): run one after the other."""
+    from .post import PostError, method_list
+    try:
+        return ','.join(method_list(text))
+    except PostError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def _denoise_arg(text):
+    """init --denoise: off, or one or more methods with commas."""
+    return 'off' if str(text).strip().lower() in ('off', '') else _methods_arg(text)
+
+
 def _axis_arg(text):
     if str(text).strip().lower() == 'measure':
         return 'measure'
@@ -273,9 +287,9 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream', 'cryocare_icecream'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), '
-                        'or off (default)')
+    s.add_argument('--denoise', default=None, type=_denoise_arg, metavar='off|METHOD[,METHOD...]',
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves); '
+                        'several with commas run one after the other (e.g. icecream,cryocare_icecream); or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
@@ -308,9 +322,9 @@ def build_parser():
     s.add_argument('--gain', default=None, help='gain reference file (.dm4/.mrc/.tif); default: found automatically in the raw '
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
-    s.add_argument('--denoise', default=None, choices=['off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream', 'cryocare_icecream'],
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), '
-                        'or off (default)')
+    s.add_argument('--denoise', default=None, type=_denoise_arg, metavar='off|METHOD[,METHOD...]',
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves); '
+                        'several with commas run one after the other (e.g. icecream,cryocare_icecream); or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
     s.add_argument('--denoise-out', default=None,
@@ -390,9 +404,10 @@ def build_parser():
                                     '(GPU; dry-run unless --apply)')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     _add_post_switches(s)
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
-                   help='denoise method for this run (default: denoise.method in the config); output goes to '
-                        '<work>/denoised_<method>/')
+    s.add_argument('--method', type=_methods_arg, default=None, metavar='METHOD[,METHOD...]',
+                   help='denoise method(s) for this run: n2n, ddw, iso, cryocare, icecream, cryocare_icecream; '
+                        'several with commas run one after the other (default: denoise.method in the config); '
+                        'output goes to <work>/denoised_<method>/')
     s.add_argument('--ts', nargs='+', default=None,
                    help='only these tilt series, e.g. TS_14_ts_001 TS_11_ts_001 (wildcards allowed: "TS_14_*"; '
                         'default: all)')
@@ -439,8 +454,9 @@ def build_parser():
                         '`easiermode resume` and start only if the job before did not finish (time limit, node '
                         'failure); one command submits them all')
     _add_post_switches(s)
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
-                   help='post only: denoise method for the job (default: denoise.method in the config)')
+    s.add_argument('--method', type=_methods_arg, default=None, metavar='METHOD[,METHOD...]',
+                   help='post only: denoise method(s) for the job, several with commas run one after the other '
+                        '(default: denoise.method in the config)')
     s.add_argument('--apply', action='store_true', help='write <work>/slurm/easiermode_<job>_<time>.sbatch')
     s.set_defaults(func=cmd_sbatch)
 

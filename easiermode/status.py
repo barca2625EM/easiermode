@@ -175,9 +175,13 @@ def post_stages(cfg, work, n_expected=None):
     rows = []
     d, g = p['denoise'], p['segment']
     if d['enabled']:
-        k = len([x for x in (_ls(os.path.join(work, d['output'])) or []) if x.endswith('.mrc')])
-        rows.append(('denoise (%s)' % d['method'], _state(k, n),
-                     'tomograms %s -> %s/' % (_progress(k, n), d['output'])))
+        for i, m in enumerate(d['methods']):           # several methods: one row each, in the order they run
+            dm = d if i == 0 and len(d['methods']) == 1 else post_settings(cfg, method=m)['denoise']
+            k = len([x for x in (_ls(os.path.join(work, dm['output'])) or []) if x.endswith('.mrc')])
+            rows.append(('denoise (%s)' % m, _state(k, n),
+                         'tomograms %s -> %s/%s' % (_progress(k, n), dm['output'],
+                                                    '' if len(d['methods']) == 1 else
+                                                    ' (method %d of %d)' % (i + 1, len(d['methods'])))))
     else:
         rows.append(('denoise', 'skipped', 'off (denoise.enabled)'))
     if g['enabled']:

@@ -303,9 +303,15 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
         keep = os.path.abspath(os.path.expanduser(keep))
         if not os.path.isfile(keep):
             problems.append('--keep file not found: %s' % keep)
-    if denoise is not None and denoise not in ('off', 'iso', 'ddw', 'n2n', 'cryocare', 'icecream', 'cryocare_icecream'):
-        problems.append('--denoise must be off, iso, ddw, n2n, cryocare, icecream or cryocare_icecream (not %s)'
-                        % denoise)
+    if denoise is not None and str(denoise).strip().lower() not in ('off', ''):
+        from .post import PostError, method_list
+        try:
+            denoise = ','.join(method_list(denoise))         # one method, or several (run one after the other)
+        except PostError:
+            problems.append('--denoise must be off or one or more (with commas) of iso, ddw, n2n, cryocare, icecream, '
+                            'cryocare_icecream (not %s)' % denoise)
+        if ',' in denoise and denoise_out:
+            problems.append('--denoise-out is for one method; with several each goes to its own denoised_<method>/')
     if segment is not None:
         segment = [f.strip() for f in str(segment).split(',') if f.strip()]
         segment = None if segment in ([], ['off']) else segment
@@ -401,9 +407,12 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
     log('    frames per tilt: filled in by easiermode link --apply from the mdocs')
     log('    tilt series    : %s' % ('only those listed in %s (test run)' % keep if keep else 'all'))
     log('    MissAlignment  : %s' % ma_mode)
-    log('    denoise        : %s' % (denoise if denoise and denoise != 'off' else 'off'))
+    log('    denoise        : %s' % (denoise.replace(',', ', then ') + (' (one after the other)' if ',' in denoise
+                                                                        else '') if denoise and denoise != 'off'
+                                    else 'off'))
     log('    segment        : %s' % (', '.join(segment) if segment else 'off'))
-    dn_name = 'denoised_%s' % (denoise if denoise and denoise != 'off' else 'iso')
+    dn_name = ('/, denoised_'.join(denoise.split(',')) if denoise and denoise != 'off' else 'iso')
+    dn_name = 'denoised_%s' % dn_name
     log('    denoise output : %s' % (denoise_out or '%s/%s/ (default)' % (work, dn_name)))
     log('    segment output : %s' % (segment_out or '%s/segmented/ (default)' % work))
 

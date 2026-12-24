@@ -68,7 +68,7 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise
-  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow) | cryocare_icecream (IceCream on cryoCARE halves)
+  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow) | cryocare_icecream (IceCream on cryoCARE halves); several: [icecream, cryocare_icecream] run one after the other
   output: {dn_out}                # null = denoised_<method>/ in the work folder (default); easiermode init --denoise-out
   overwrite: false            # false = tomograms already denoised are kept (resume after a stop)
   tta: 4                      # test-time augmentation 1-16 (easymode default 1; 4 = smoother, about 3x the time)
@@ -148,7 +148,9 @@ def render_template(name, src, work, raw_root, site, envs, ma_models=DEFAULT_MA_
                            apix=_yaml_value(apix), dose=_yaml_value(dose), gain_ref=_yaml_value(gain_ref),
                            tilt_axis=_yaml_value(tilt_axis), keep=_yaml_value(keep),
                            thickness=_yaml_value(thickness),
-                           dn_on='true' if dn_on else 'false', dn_method=denoise if dn_on else 'iso',
+                           dn_on='true' if dn_on else 'false',
+                           dn_method=('[%s]' % denoise.replace(',', ', ') if ',' in denoise else denoise) if dn_on
+                           else 'iso',
                            sg_on='true' if segment else 'false', sg_features=', '.join(segment or ['membrane']),
                            dn_out=_yaml_value(denoise_out), sg_out=segment_out or 'segmented',
                            raw_root=raw_root, easymode=envs['easymode'], warp=envs['warp'],

@@ -11,6 +11,8 @@ right after a successful reconstruction; `easiermode post` runs them alone on ex
              network trained on this dataset first (easiermode/cryocare.py, icecream.py, own envs), or
              cryocare_icecream: IceCream on cryoCARE-denoised halves (easiermode/chain.py)
              -> <work>/denoised_<method>/
+             Several methods (denoise.method: [icecream, cryocare_icecream] or --method icecream,iso): run one
+             after the other, each into its own denoised_<method>/; segment (input: denoised) uses the first.
   segment    GPU: easymode segment <features> on raw or denoised tomograms -> <work>/segmented/
 
 easymode skips tomograms that already have an output file (unless overwrite: true), so a stopped
@@ -44,6 +46,27 @@ SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 
 
 class PostError(ValueError):
     pass
+
+
+def method_list(value):
+    """Denoise methods from a config value or --method: 'iso', 'icecream,iso', ['icecream', 'iso'] -> a list in
+    that order (no doubles). Unknown names raise PostError."""
+    if isinstance(value, (list, tuple)):
+        items = [str(x) for x in value]
+    else:
+        items = str(value if value is not None else '').replace(',', ' ').split()
+    out = []
+    for x in items:
+        x = x.strip().lower()
+        if not x:
+            continue
+        if x not in DENOISE_METHODS:
+            raise PostError('denoise.method %r is not known; use one or more of: %s' % (x, ', '.join(DENOISE_METHODS)))
+        if x not in out:
+            out.append(x)
+    if not out:
+        raise PostError('denoise.method is empty; use one or more of: %s' % ', '.join(DENOISE_METHODS))
+    return out
 
 
 def _stale(work, out, raw_dir, patterns):
@@ -100,9 +123,10 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     g['enabled'] = _bool(g['enabled'], 'segment.enabled') if segment is None else bool(segment)
     if method:
         d['method'], d['output'] = method, None
-    d['method'] = str(d['method']).strip().lower()
-    if d['method'] not in DENOISE_METHODS:
-        raise PostError('denoise.method is %r; use one of: %s' % (d['method'], ', '.join(DENOISE_METHODS)))
+    d['methods'] = method_list(d['method'])
+    d['method'] = d['methods'][0]               # one method per run of the stages; plan() makes one per method
+    if len(d['methods']) > 1:
+        d['output'] = None                      # several methods: each into its own denoised_<method>/
     d['output'] = d['output'] or 'denoised_%s' % d['method']
     d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
     d['destripe'] = _bool(d['destripe'], 'denoise.destripe')
@@ -164,7 +188,9 @@ def denoise_command(p, gpus, pattern=None):
 
 
 def segment_input_dir(p):
-    return p['denoise']['output'] if p['segment']['input'] == 'denoised' else p['raw_dir']
+    if p['segment']['input'] != 'denoised':
+        return p['raw_dir']
+    return (p.get('seg_from') or p['denoise'])['output']
 
 
 def segment_command(p, gpus, pattern=None):
@@ -195,12 +221,58 @@ def clean_env(drop_dirs):
 
 
 def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True, method=None, ts=None):
-    """Print what the post stages will do. Returns (settings, problems, warnings)."""
+    """Print what the post stages will do. Returns (settings, problems, warnings). Several denoise methods: one
+    plan per method, run one after the other (settings['multi'] lists them; the first validates, the last
+    segments, on the first method's output when segment.input is denoised)."""
+    try:
+        p = post_settings(cfg, denoise, segment, method, ts)
+    except (PostError, ValueError) as e:
+        return None, [str(e)], []
+    methods = p['denoise']['methods']
+    if not p['denoise']['enabled'] or len(methods) == 1:
+        return _plan_one(cfg, log, denoise, segment, after_recon, gpu_check, methods[0], ts)
+    import copy
+    log('Denoise with %d methods, one after the other (each into its own folder): %s' % (
+        len(methods), ', '.join(methods)))
+    parts, problems, warnings, seen = [], [], [], set()
+    for i, m in enumerate(methods):
+        c = copy.deepcopy(cfg)
+        c.setdefault('denoise', {})
+        c['denoise'] = dict(c['denoise'] or {}, method=m, output=None)
+        last = i == len(methods) - 1
+        if i:
+            log('')
+            log('  -- then method %d of %d: %s --' % (i + 1, len(methods), m))
+        q, pr, wa = _plan_one(c, log, denoise, segment if last else False, after_recon, gpu_check, m, ts,
+                              first=i == 0, seg_from=(parts[0]['denoise'] if parts else None) if last else None,
+                              seg_line=last)
+        for x in pr:                            # the same problem for every method (no GPU ...): said once
+            if x not in seen:
+                seen.add(x)
+                problems.append('%s: %s' % (m, x))
+        for x in wa:
+            if x not in seen:
+                seen.add(x)
+                warnings.append('%s: %s' % (m, x))
+        if q is None:
+            return None, problems, warnings
+        parts.append(q)
+    p = dict(parts[0])
+    p['multi'] = parts
+    return p, problems, warnings
+
+
+def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True, method=None, ts=None,
+              first=True, seg_from=None, seg_line=True):
+    """plan() for one denoise method. first: also validate; seg_from: the denoise settings whose output the
+    segment step uses (several methods: the first one's)."""
     problems, warnings = [], []
     try:
         p = post_settings(cfg, denoise, segment, method, ts)
     except (PostError, ValueError) as e:
         return None, [str(e)], []
+    p['first'] = first
+    p['seg_from'] = seg_from
     work = p['work']
     gpu_lines = list_gpus() or []
     p['gpu_list'] = p['gpus'] if p['gpus'] else list(range(len(gpu_lines)))
@@ -238,14 +310,15 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         if miss:
             problems.append('no tomogram for: %s' % ', '.join(miss))
     g = p['segment']
-    if g['enabled'] and g['input'] == 'denoised' and not p['denoise']['enabled'] \
+    if g['enabled'] and g['input'] == 'denoised' and not p['denoise']['enabled'] and not seg_from \
             and _count(work, p['denoise']['output'], p['patterns']) == 0:
         problems.append('segment.input is denoised but denoise is off and %s/ is empty; turn denoise on or '
                         'use segment.input: raw' % p['denoise']['output'])
     gpus = p['gpu_list'] or [0]
-    log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
-    log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
-    if p.get('skipped'):
+    if first:
+        log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
+        log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
+    if p.get('skipped') and first:
         log('    (skipped: %d tilt series marked "exclude" in %s: %s)' % (
             len(p['skipped']), os.path.join(work, 'tomogram_choice.txt'),
             ', '.join(p['skipped'][:6]) + (' ...' if len(p['skipped']) > 6 else '')))
@@ -318,8 +391,9 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         for x in p['patterns']:
             log('    [segment   RUN ] %s' % segment_command(p, gpus, x))
         log('                     features %s on %s tomograms, output %s/' % (
-            ', '.join(g['features']), g['input'], g['output']))
-    else:
+            ', '.join(g['features']), g['input'] if not seg_from or g['input'] != 'denoised' else
+            'denoised (%s, the first method)' % seg_from['method'], g['output']))
+    elif seg_line:
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
         if is_chain:
@@ -338,17 +412,50 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
 
 
 def run_stages(cfg, p, log_path):
-    """Run validate, denoise, segment in that order (after plan() found no problems). Returns exit code."""
+    """Run validate, denoise, segment in that order (after plan() found no problems). Returns exit code.
+    Several denoise methods (p['multi']): one after the other; a method that fails does not stop the next ones
+    (the segment step is left out when the method it uses failed); Ctrl+C stops all."""
+    if not p.get('multi'):
+        return _run_one(cfg, p, log_path)
+    parts = p['multi']
+    names = [q['denoise']['method'] for q in parts]
+    failed = []
+    for i, q in enumerate(parts):
+        _say_file(log_path, '\n==== denoise method %d of %d: %s (then: %s) ====' % (
+            i + 1, len(parts), names[i], ', '.join(names[i + 1:]) or 'nothing'))
+        if i == len(parts) - 1 and q['segment']['enabled'] and q['segment']['input'] == 'denoised' \
+                and names[0] in failed:
+            q['segment'] = dict(q['segment'], enabled=False)
+            _say_file(log_path, 'segment left out: the first method (%s), whose output it uses, failed' % names[0])
+        rc = _run_one(cfg, q, log_path)
+        if rc == 130:
+            _say_file(log_path, 'STOPPED: methods not run: %s' % (', '.join(names[i + 1:]) or 'none'))
+            return 130
+        if rc:
+            failed.append(names[i])
+    _say_file(log_path, '\ndenoise methods: %s' % ', '.join('%s %s' % (n, 'FAILED' if n in failed else 'done')
+                                                             for n in names))
+    return 1 if failed else 0
+
+
+def _say_file(log_path, text):
+    print(text, flush=True)
+    with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
+        fh.write(text + '\n')
+
+
+def _run_one(cfg, p, log_path):
     from .recon import Runner, conda_sh_for
     from .validate import run_validate
     work = p['work']
-    with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
-        fh.write('\n==== easiermode post: validate ====\n')
-    print('')
-    print('==== validate ====')
-    rc_val = run_validate(cfg, apply=True, show=10)
-    if rc_val not in (0, None):
-        print('WARNING: validate ended with code %s (the tomograms are not affected; continuing)' % rc_val)
+    if p.get('first', True):
+        with open(log_path, 'a', encoding='utf-8', errors='replace') as fh:
+            fh.write('\n==== easiermode post: validate ====\n')
+        print('')
+        print('==== validate ====')
+        rc_val = run_validate(cfg, apply=True, show=10)
+        if rc_val not in (0, None):
+            print('WARNING: validate ended with code %s (the tomograms are not affected; continuing)' % rc_val)
     if not (p['denoise']['enabled'] or p['segment']['enabled']):
         return 0
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None

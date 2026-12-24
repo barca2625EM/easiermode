@@ -85,3 +85,56 @@ def test_post_segment_on_missing_denoised(tmp_path, capsys, monkeypatch):
     (rec / 'TS_1_10.00Apx.mrc').write_text('')
     assert post.run_post(cfg) == 1
     assert 'segment.input is denoised but denoise is off' in capsys.readouterr().out
+
+
+def test_method_list():
+    assert post.method_list('icecream, iso') == ['icecream', 'iso']
+    assert post.method_list(['ddw', 'ddw', 'iso']) == ['ddw', 'iso']
+    with pytest.raises(post.PostError):
+        post.method_list('icecream,bm3d')
+    with pytest.raises(post.PostError):
+        post.method_list('')
+
+
+def test_several_methods_plan_in_order(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(post, 'list_gpus', lambda: ['GPU 0: x'])
+    monkeypatch.setattr(post, 'resolve_env', lambda v: '/fake/envs/' + str(v) if v else None)
+    rec = tmp_path / 'warp_tiltseries' / 'reconstruction'
+    rec.mkdir(parents=True)
+    (rec / 'TS_1_10.00Apx.mrc').write_text('')
+    cfg = _cfg(tmp_path, envs={'easymode': 'easymode'}, compute={'gpus': [0]},
+               denoise={'enabled': True, 'method': ['ddw', 'iso'], 'output': 'mine'},
+               segment={'enabled': True, 'input': 'denoised'})
+    lines = []
+    p, problems, warnings = post.plan(cfg, lines.append)
+    assert problems == [] and [q['denoise']['method'] for q in p['multi']] == ['ddw', 'iso']
+    assert [q['denoise']['output'] for q in p['multi']] == ['denoised_ddw', 'denoised_iso']   # own folders
+    text = '\n'.join(lines)
+    assert text.count('[validate  RUN ]') == 1 and text.count('[segment   RUN ]') == 1
+    assert text.index('--method ddw') < text.index('--method iso') < text.index('[segment   RUN ]')
+    assert "'denoised_ddw/*_10.00Apx.mrc'" in post.segment_command(p['multi'][-1], [0])    # the first method's
+    assert not p['multi'][0]['segment']['enabled']
+
+
+def test_several_methods_run_one_after_the_other(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, envs={'easymode': 'easymode'}, compute={'gpus': [0]},
+               denoise={'enabled': True, 'method': 'ddw,iso,n2n'}, segment={'enabled': True, 'input': 'denoised'})
+    monkeypatch.setattr(post, 'list_gpus', lambda: ['GPU 0: x'])
+    monkeypatch.setattr(post, 'resolve_env', lambda v: '/fake/envs/' + str(v) if v else None)
+    p, problems, _ = post.plan(cfg, lambda t: None, after_recon=True)
+    ran = []
+
+    def one(cfg, q, log_path):
+        ran.append((q['denoise']['method'], q.get('first'), q['segment']['enabled']))
+        return 1 if q['denoise']['method'] == 'ddw' else 0
+    monkeypatch.setattr(post, '_run_one', one)
+    log = str(tmp_path / 'post.log')
+    assert post.run_stages(cfg, p, log) == 1                     # ddw failed: reported, the others still ran
+    assert ran == [('ddw', True, False), ('iso', False, False), ('n2n', False, False)]   # segment left out: its
+    text = open(log).read()                                                             # input (ddw) failed
+    assert 'ddw FAILED, iso done, n2n done' in text and 'segment left out' in text
+
+    ran.clear()
+    monkeypatch.setattr(post, '_run_one', lambda c, q, l: ran.append(q['denoise']['method']) or 130)
+    p, _, _ = post.plan(cfg, lambda t: None, after_recon=True)
+    assert post.run_stages(cfg, p, log) == 130 and ran == ['ddw']       # Ctrl+C stops the rest

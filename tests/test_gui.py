@@ -190,3 +190,18 @@ def test_run_clock_headline_and_pretty_stage():
     assert pretty_stage('denoise (iso)') == 'Denoise (iso)'
     assert pretty_stage('segment') == 'Segmentation'
     assert pretty_stage('MissAlignment') == 'MissAlignment'
+
+
+def test_several_denoise_methods(tmp_path):
+    assert gui.method_text('icecream, cryocare_icecream,off,icecream') == ['icecream', 'cryocare_icecream']
+    v = _v(tmp_path, denoise='icecream,cryocare_icecream')
+    c = gui.commands(v)
+    assert '--denoise icecream,cryocare_icecream' in c['run'] and '--method icecream,cryocare_icecream' in c['post']
+    w = str(tmp_path)
+    (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
+    p = _post(p_method='icecream,iso', p_destripe=True)
+    out = gui.post_commands(w, p)
+    assert '--method icecream,iso' in out[0] and len(out) == 3 and out[2].endswith('--method iso')
+    assert 'tick at least one method' in ' '.join(gui.post_check(w, _post(p_method='')))
+    (tmp_path / 'easiermode.yaml').write_text('denoise:\n  enabled: true\n  method: [icecream, iso]\n')
+    assert gui.from_config(str(tmp_path / 'easiermode.yaml'))['denoise'] == 'icecream,iso'
