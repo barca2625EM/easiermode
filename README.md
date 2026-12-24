@@ -1,12 +1,12 @@
 # easiermode
 
-> With deep respect, and a properly brewed cup of tea, to the authors of [easymode](#built-on) (M.G.F. So-Last,
+> With deep respect, and a properly brewed cup of tea, to the authors of [easymode](https://github.com/mgflast/easymode) (M.G.F. So-Last,
 > T. Hale, A. Burt and M. Allegretti). They did the hard bit; we merely added some buttons and, admittedly, a
 > rather cheeky name. "easiermode" is not a claim to be better than easymode. Sorry about the name.
 
 ![Comic. Left: a sweating cryo-ET user juggling many programs on three monitors. Right: a very muscular cat, the easymode frog on its thigh, clicks a mouse once with its foot.](docs/images/easiermode_comic.webp)
 
-easiermode makes [easymode](#built-on) easier to use: from raw cryo-ET tilt-series movies to denoised (and
+easiermode makes [easymode](https://github.com/mgflast/easymode) easier to use: from raw cryo-ET tilt-series movies to denoised (and
 segmented) tomograms, **in one window**.
 
 ```
