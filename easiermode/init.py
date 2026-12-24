@@ -208,7 +208,24 @@ def _config_lines(text):
     return out
 
 
-def _keep_old_values(old, new, given):
+def set_lines(text, values):
+    """Put values {(section, key): yaml value text} into the config text, keeping each line's comment."""
+    out, section = [], ''
+    for line in text.split('\n'):
+        top = re.match(r'^([A-Za-z_]\w*):\s*(.*)$', line)
+        sub = re.match(r'^(  ([A-Za-z_]\w*):\s*)([^#]*?)(\s*#.*)?$', line)
+        if top:
+            section = '' if top.group(2).split('#')[0].strip() else top.group(1)
+        elif sub and section and (section, sub.group(2)) in values:
+            v = values[(section, sub.group(2))]
+            head = '  %s: %s' % (sub.group(2), v)
+            line = head + (' ' * max(1, len(line) - len(sub.group(4).strip()) - len(head)) + sub.group(4).strip()
+                           if sub.group(4) else '')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def _keep_old_values(old, new, given, forced=()):
     """Running init again must not undo what the user set before. Every config line whose init option is not
     given now keeps its old value, and so does every line no option sets (edits by hand, e.g. segment.input,
     slurm.partition, compute.gpus). Returns (text, [keys kept with a value other than the new default])."""
@@ -227,7 +244,8 @@ def _keep_old_values(old, new, given):
                 section = top.group(1)
         elif sub and section:
             key = (section, sub.group(1))
-        if key and key in old_lines and key not in _ALWAYS_NEW and key[0] not in _ALWAYS_NEW_SECTIONS:
+        if key and key in old_lines and key not in _ALWAYS_NEW and key[0] not in _ALWAYS_NEW_SECTIONS \
+                and key not in forced:
             opt = _OPTION_LINES.get(key)
             if opt is None or opt not in given:
                 if old_lines[key].split('#')[0].strip() != line.split('#')[0].strip():
@@ -261,7 +279,7 @@ def _changed_lines(old, new):
 
 def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missalignment=None,
              apix=None, dose=None, gain=None, keep=None, denoise=None, segment=None,
-             denoise_out=None, segment_out=None, tilt_axis=None, thickness=None, defects=None):
+             denoise_out=None, segment_out=None, tilt_axis=None, thickness=None, defects=None, sets=None):
     site_given, name_given, raw_root_given, gain_given = site, name, raw_root, gain
     segment_given = segment
     from .settings import load_settings, SettingsError
@@ -347,6 +365,17 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
     if thickness is not None and not 200 <= thickness <= 20000:
         problems.append('--thickness %s is not a plausible tomogram thickness in A (200-20000 A = 20-2000 nm)'
                         % thickness)
+    set_values = {}
+    for item in sets or []:                   # --set SECTION.KEY=VALUE (the GUI's Advanced card)
+        k, eq, val = str(item).partition('=')
+        if not eq:
+            problems.append('--set %s: give SECTION.KEY=VALUE, e.g. recon.pretilt=auto' % item)
+            continue
+        y, why = config.advanced_value(k.strip(), val)
+        if why:
+            problems.append('--set ' + why)
+        else:
+            set_values[tuple(k.strip().split('.', 1))] = y
     gain_note, gain_warns = '', []
     if gain is not None and str(gain).strip().lower() == 'none':
         gain, gain_note = None, ' (--gain none)'
@@ -373,7 +402,8 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
     if defects is not None:
         text = re.sub(r'^  defects:.*$', lambda m: '  defects: %s   # given with --defects' % defects, text,
                       count=1, flags=re.M)
-    text, kept = _keep_old_values(old_text, text, given)
+    text = set_lines(text, set_values)
+    text, kept = _keep_old_values(old_text, text, given, forced=set(set_values))
     text = _keep_written_gain(old_text, text)
 
     log('')

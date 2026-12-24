@@ -62,7 +62,7 @@ def _init_kwargs(args):
                 apix=args.apix, dose=args.dose, gain=args.gain, keep=args.keep, denoise=args.denoise,
                 segment=args.segment, denoise_out=args.denoise_out, segment_out=args.segment_out,
                 tilt_axis=args.tilt_axis, thickness=args.thickness,
-                defects=getattr(args, 'defects', None))
+                defects=getattr(args, 'defects', None), sets=getattr(args, 'set', None))
 
 
 def cmd_init(args):
@@ -308,6 +308,10 @@ def build_parser():
                    help='MissAlignment after AreTomo3: off (default, skip), pretrained (easymode models, '
                         'no training) or train (own models, days of GPU time)')
     s.add_argument('--apply', action='store_true', help='actually write the config')
+    s.add_argument('--set', action='append', default=None, metavar='SECTION.KEY=VALUE',
+                   help='an advanced setting into easiermode.yaml (repeat for several), e.g. recon.pretilt=auto, '
+                        'recon.m_grid=3x3x20, compute.gpus=0,1; empty VALUE = null. Known: %s'
+                        % ', '.join(cfgmod.ADVANCED_KEYS))
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser('run', help='everything in one command: init, link, link check, gain, wrapper, recon '
@@ -354,6 +358,10 @@ def build_parser():
                    help='HPC submit node only: number of batch jobs in the chain (default %(default)s)')
     s.add_argument('--apply', action='store_true',
                    help='run every step (on an HPC submit node: up to writing the batch job chain)')
+    s.add_argument('--set', action='append', default=None, metavar='SECTION.KEY=VALUE',
+                   help='an advanced setting into easiermode.yaml (repeat for several), e.g. recon.pretilt=auto, '
+                        'recon.m_grid=3x3x20, compute.gpus=0,1; empty VALUE = null. Known: %s'
+                        % ', '.join(cfgmod.ADVANCED_KEYS))
     s.set_defaults(func=cmd_run)
 
     s = sub.add_parser('link', help='symlink raw movies into raw_frames/ and write clean mdocs (dry-run unless --apply)')

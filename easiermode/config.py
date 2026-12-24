@@ -65,6 +65,15 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
   halfmaps: true              # odd/even half maps (needed for denoising)
   fix_axis180: true           # after AreTomo3: rotate TS whose axis is tilt_axis+180 back (easiermode axis)
   aretomo_axis: fixed         # AreTomo3 tilt axis: fixed (tested) | refine (around tilt_axis) | search (full range)
+  m_grid: 1x1x20              # WarpTools motion model: patches X x Y x time points (1x1 = the whole frame)
+  c_grid: 2x2x1               # WarpTools CTF model of the frames: patches X x Y x 1
+  defocus_min: null           # CTF search from (um); null = the WarpTools default (0.5)
+  defocus_max: 8              # CTF search up to (um)
+  ctf_res: null               # frames CTF fitted up to this resolution (A); null = 2 x the processing pixel
+  min_intensity: 0.3          # ts_import: tilts darker than this fraction of the brightest are left out
+  pretilt: 0                  # lamella pretilt (deg): 0 = none; auto = the first tilt's angle (PACEtomo starts at
+                              #   the pretilt); or a number, e.g. -15. The tilt angles are shifted by -pretilt
+                              #   before AreTomo3, so the lamella lies flat in the tomogram
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise
@@ -190,6 +199,81 @@ def load(path):
     cfg['missalignment'] = ma
     cfg['_path'] = path
     return cfg
+
+
+# Settings of the GUI's Advanced card (easiermode run/init --set SECTION.KEY=VALUE). key: (default as text, label,
+# hint, kind). Empty text = null in the config.
+ADVANCED = [
+    ('recon.m_grid', '1x1x20', 'Motion patches', 'X x Y x time points; 1x1 = whole frame (e.g. 3x3x20)', 'grid'),
+    ('recon.c_grid', '2x2x1', 'CTF patches', 'X x Y x 1, CTF of the frames', 'grid'),
+    ('recon.defocus_min', '', 'Defocus min (um)', 'empty = WarpTools default (0.5)', 'num:0:20'),
+    ('recon.defocus_max', '8', 'Defocus max (um)', 'CTF search up to', 'num:0.5:30'),
+    ('recon.ctf_res', '', 'CTF fit to (A)', 'empty = 2 x processing pixel', 'num:1:30'),
+    ('recon.min_intensity', '0.3', 'Drop dark tilts below', 'fraction of the brightest tilt; 0 = keep all', 'num:0:1'),
+    ('recon.pretilt', '0', 'Lamella pretilt (deg)', '0 = none; auto = first tilt angle (PACEtomo); or e.g. -15',
+     'pretilt'),
+    ('recon.aretomo_axis', 'fixed', 'Tilt axis in AreTomo3', 'fixed | refine | search', 'choice:fixed:refine:search'),
+    ('recon.fix_axis180', 'true', 'Fix 180-degree axis flips', 'true | false', 'bool'),
+    ('recon.tilt_cor', '1', 'AreTomo3 TiltCor', '1 = lamella, 0 = flat holey carbon', 'choice:1:0:-1'),
+    ('recon.aretomo_atbin', '4', 'AreTomo3 bin', 'x stack pixel (4 x 1.85 = 7.4 A)', 'int:1:16'),
+    ('recon.bin', '1', 'Frame binning (2^n)', '1: 0.925 -> 1.85 A processing pixel', 'int:0:3'),
+    ('recon.tomo_apix', '10', 'Tomogram pixel (A)', 'only the last step again when changed', 'num:2:50'),
+    ('recon.halfmaps', 'true', 'Half maps', 'needed by cryocare, n2n, cryocare_icecream', 'bool'),
+    ('compute.gpus', '', 'GPUs', 'empty = all; e.g. 0,1', 'gpus'),
+]
+ADVANCED_KEYS = [a[0] for a in ADVANCED]
+
+
+def advanced_value(key, text):
+    """(YAML value text, '' ) for --set KEY=TEXT, or (None, problem). Empty text -> 'null'."""
+    spec = dict((a[0], a) for a in ADVANCED).get(key)
+    if spec is None:
+        return None, 'unknown setting %s (known: %s)' % (key, ', '.join(ADVANCED_KEYS))
+    kind = spec[4].split(':')
+    t = str(text).strip()
+    if t == '' or t.lower() == 'null':
+        return 'null', ''
+    if kind[0] == 'grid':
+        import re
+        m = re.match(r'^(\d+)x(\d+)x(\d+)$', t.lower())
+        if not m or min(int(g) for g in m.groups()) < 1:
+            return None, '%s: %r is not X x Y x Z (e.g. 1x1x20)' % (key, t)
+        return t.lower(), ''
+    if kind[0] in ('num', 'int'):
+        try:
+            x = float(t) if kind[0] == 'num' else int(t)
+        except ValueError:
+            return None, '%s: %r is not %s' % (key, t, 'a number' if kind[0] == 'num' else 'a whole number')
+        if not float(kind[1]) <= x <= float(kind[2]):
+            return None, '%s: %s is outside %s-%s' % (key, t, kind[1], kind[2])
+        return t, ''
+    if kind[0] == 'pretilt':
+        if t.lower() == 'auto':
+            return 'auto', ''
+        try:
+            x = float(t)
+        except ValueError:
+            return None, '%s: %r is not auto or a number of degrees' % (key, t)
+        if not -45 <= x <= 45:
+            return None, '%s: %s is outside -45..45 degrees' % (key, t)
+        return t, ''
+    if kind[0] == 'choice':
+        if t.lower() not in kind[1:]:
+            return None, '%s: %r is not one of %s' % (key, t, ', '.join(kind[1:]))
+        return t.lower(), ''
+    if kind[0] == 'bool':
+        if t.lower() in ('true', 'yes', 'on', '1'):
+            return 'true', ''
+        if t.lower() in ('false', 'no', 'off', '0'):
+            return 'false', ''
+        return None, '%s: %r is not true or false' % (key, t)
+    if kind[0] == 'gpus':
+        try:
+            g = [int(x) for x in t.replace('[', '').replace(']', '').replace(',', ' ').split()]
+        except ValueError:
+            return None, '%s: %r is not a list of GPU numbers (e.g. 0,1)' % (key, t)
+        return '[%s]' % ', '.join(str(x) for x in g), ''
+    return None, '%s: unknown kind' % key
 
 
 def normalize_ma_mode(value, path='easiermode.yaml'):

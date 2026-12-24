@@ -52,7 +52,7 @@ def method_text(text):
 
 MISSALIGN = ('off', 'pretrained', 'train')
 MISSALIGN_HELP = {'off': 'AreTomo3 alignment only (fastest)',
-                  'pretrained': 'pretrained models: better alignment, about +2 h GPU',
+                  'pretrained': 'pretrained models: better alignment, about +4 min GPU per tilt series',
                   'train': 'trains its own models on this dataset: best for unusual samples, days of GPU '
                            '(n_iterations etc. in easiermode.yaml)'}
 # easymode list (2026-12): the features easymode can segment
@@ -63,6 +63,8 @@ FEATURES = ('membrane', 'actin', 'microtubule', 'intermediate_filament', 'riboso
 DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str(cfgmod.DEFAULT_TILT_AXIS),
             'thickness': str(cfgmod.DEFAULT_THICKNESS), 'gain': '', 'keep': '', 'site': '',
             'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
+DEFAULTS.update({'adv:' + a[0]: a[1] for a in cfgmod.ADVANCED})   # the Advanced card (easiermode run --set)
+DEFAULTS['adv_loaded'] = ''        # advanced keys the loaded project had set to a non-default value
 AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode status at most every 2 min (it lists folders)
 
 # WarpTools / AreTomo3 progress counters ('30/5530, 03:35:41 remaining', '110/110, 3 failed, 00:00 remaining',
@@ -180,6 +182,10 @@ def check(v):
         s = v[key].strip()
         if s and s != 'none' and not os.path.isabs(os.path.expanduser(s)):
             bad.append('%s: give the full path (or leave empty)' % label)
+    for a in cfgmod.ADVANCED:
+        why = cfgmod.advanced_value(a[0], v.get('adv:' + a[0], a[1]))[1]
+        if why:
+            bad.append('Advanced: ' + why)
     if v['segment'] and not re.sub(r'[\s,]', '', v['features']):
         bad.append('segmentation: name at least one feature (e.g. membrane)')
     return bad
@@ -207,6 +213,11 @@ def commands(v):
     a += ['--missalignment', v['missalignment'], '--denoise', ','.join(method_text(v['denoise'])) or 'off']
     feats = ','.join(split_features(v['features']))
     a += ['--segment', feats if v['segment'] else 'off']
+    loaded = set(filter(None, str(v.get('adv_loaded', '')).split(',')))
+    for key, default, _, _, _ in cfgmod.ADVANCED:      # only what differs from the default (or was set before)
+        val = str(v.get('adv:' + key, default)).strip()
+        if val != default or key in loaded:
+            a += ['--set', q('%s=%s' % (key, val))]
     run = ' '.join(a)
     conf = q(os.path.join(work, 'easiermode.yaml'))
     post = 'easiermode post --config %s' % conf
@@ -241,6 +252,28 @@ def from_config(path):
     v['segment'] = bool(s.get('enabled'))
     feats = s.get('features') or ['membrane']
     v['features'] = ','.join(map(str, feats)) if isinstance(feats, (list, tuple)) else str(feats)
+    loaded = []
+    for key, default, _, _, _ in cfgmod.ADVANCED:
+        sec, k = key.split('.', 1)
+        if k not in (c.get(sec) or {}):
+            continue
+        val = (c.get(sec) or {})[k]
+        if val is None:
+            t = ''
+        elif isinstance(val, bool):
+            t = 'true' if val else 'false'
+        elif isinstance(val, (list, tuple)):
+            t = ','.join(map(str, val))
+        else:
+            t = str(val)
+            try:
+                t = t if t.lower() == 'auto' or 'x' in t else ('%g' % float(t))
+            except ValueError:
+                pass
+        v['adv:' + key] = t
+        if t != default:
+            loaded.append(key)
+    v['adv_loaded'] = ','.join(loaded)
     return v
 
 
@@ -534,7 +567,7 @@ def main(work=None):
         from .setup_gui import scroll_page
         return scroll_page(root, nb, tk, ttk, title, PAGE, 24, 6)
 
-    def card(body, title, expand=False, right=None):
+    def card(body, title, expand=False, right=None, folded=False):
         """A white card with a title that folds it (click); returns (header frame, content frame)."""
         c = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=theme.LINE)
         c.pack(fill='both' if expand else 'x', expand=expand, pady=6)
@@ -543,7 +576,9 @@ def main(work=None):
         inner = tk.Frame(c, bg=CARD)
         how = dict(fill='both', expand=expand, padx=20, pady=(0, 14))
         inner.pack(**how)
-        theme.fold(tk, c, top, inner, how, expand, FAM, title, HEAD, CARD)     # click the title: fold / unfold
+        toggle = theme.fold(tk, c, top, inner, how, expand, FAM, title, HEAD, CARD)   # click the title: fold / unfold
+        if folded:
+            toggle()
         return top, inner
 
     def dark_text(parent, height):
@@ -745,11 +780,10 @@ def main(work=None):
          pick_file('gain'))
     line(cd, 3, 'Keep list (optional)', ttk.Entry(cd, textvariable=var['keep']), 'only these tilt series',
          pick_file('keep'))
-    _, co = card(pbody, 'Optics')
+    _, co = card(pbody, 'Acquisition')
     for i, (label, key, hint) in enumerate((
             ('Pixel size (A/px)', 'apix', 'movie frames; Krios K3 super-res 0.925'),
             ('Dose per tilt (e/A^2)', 'dose', 'per TILT; empty = estimated'),
-            ('Tilt axis (deg)', 'tilt_axis', '%s = Krios K3' % cfgmod.DEFAULT_TILT_AXIS),
             ('Thickness (A)', 'thickness', '3000 = 300 nm; 4000 thick lamella'))):
         r, c0 = i // 2, (i % 2) * 3
         ttk.Label(co, text=label).grid(row=r, column=c0, sticky='w', pady=2, padx=(0 if c0 == 0 else 24, 10))
@@ -775,6 +809,22 @@ def main(work=None):
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
     feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
+    _, cv = card(pbody, 'Advanced', folded=True)
+    ttk.Label(cv, text='Change only if you know why; the defaults are the tested ones. Saved in the project\'s '
+                       'easiermode.yaml (easiermode run --set); a change redoes the steps it needs.',
+              style='Hint.TLabel', wraplength=900).grid(row=0, column=0, columnspan=6, sticky='w', pady=(0, 6))
+    adv = [('Tilt axis (deg)', 'tilt_axis', '%s = Krios K3' % cfgmod.DEFAULT_TILT_AXIS, 'num')] + \
+        [(lab, 'adv:' + key, hint, kind) for key, _, lab, hint, kind in cfgmod.ADVANCED]
+    for i, (label, key, hint, kind) in enumerate(adv):
+        r, c0 = 1 + i // 2, (i % 2) * 3
+        ttk.Label(cv, text=label).grid(row=r, column=c0, sticky='w', pady=2, padx=(0 if c0 == 0 else 24, 10))
+        if kind.startswith('choice') or kind == 'bool':
+            opts = kind.split(':')[1:] if kind.startswith('choice') else ['true', 'false']
+            w = ttk.Combobox(cv, textvariable=var[key], values=opts, width=8, state='readonly')
+        else:
+            w = ttk.Entry(cv, textvariable=var[key], width=10)
+        w.grid(row=r, column=c0 + 1, sticky='w', pady=2)
+        ttk.Label(cv, text=hint, style='Hint.TLabel').grid(row=r, column=c0 + 2, sticky='w', padx=(8, 0))
     bh, cc = card(pbody, 'Commands', expand=True)
     (proj_refresh, proj_follow, pclock_start, pclock_feed,
      pclock_stop) = progress_panel(pbody)                       # ring + stages, below the commands
@@ -787,7 +837,7 @@ def main(work=None):
     rb.pack(side='left', padx=8)
     ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
                          'Slurm job for the reconstruction.', style='Hint.TLabel', wraplength=520).pack(side='right')
-    out = dark_text(cc, 10)
+    out = dark_text(cc, 18)                   # tall enough to read a run's last lines without scrolling
 
     def show_commands():
         v = values()
@@ -877,7 +927,16 @@ def main(work=None):
         pclock_start()
         if apply:
             proj_follow(True)
+            listed(var['work'].get().strip(), 0)
         threading.Thread(target=job, daemon=True).start()
+
+    def listed(work, n):
+        """Put the project in the Projects list as soon as init has written its easiermode.yaml (a run may take
+        days; the list should not wait for its end). Looks every 2 s for up to 10 min."""
+        if projects.add(work):
+            return
+        if n < 300 and (n < 5 or prun['proc'] is not None):      # still running (or not started yet)
+            root.after(2000, listed, work, n + 1)
 
     def pdone(cmd, apply, text, code):
         pbusy(False)
@@ -914,13 +973,12 @@ def main(work=None):
             return
         plan = [l.strip() for l in prun['dry'][1].splitlines() if l.startswith(('Plan with', 'Reconstruction this'))]
         v = values()
-        cost = ('Cost on a workstation: about 4 min of GPU per tilt series for the reconstruction%s%s. On an HPC '
-                'login node only the light steps run here; the reconstruction becomes a Slurm job for you to '
-                'submit.' % (
-                    {'pretrained': ', + about 2 h for MissAlignment (pretrained)',
-                     'train': ', + DAYS of GPU for MissAlignment training'}.get(v['missalignment'], ''),
-                    (', + denoising (%s, one after the other; trained methods take hours, see the plan)'
-                     % ', '.join(method_text(v['denoise']))) if method_text(v['denoise']) else ''))
+        from . import estimate
+        from .tools import list_gpus
+        cost = '\n'.join(estimate.text(
+            estimate.count_tilt_series(v['src'].strip(), v['keep'].strip()), len(list_gpus() or []),
+            v['missalignment'], method_text(v['denoise']),
+            len(split_features(v['features'])) if v['segment'] else 0, estimate.where()))
         if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
                                       'is open; closing the window stops it (finished steps are kept; the same Run '
                                       'continues).' % (c, '\n'.join(plan), cost)):

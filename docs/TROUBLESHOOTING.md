@@ -82,14 +82,18 @@ about them. Most are checked automatically; this list explains the messages.
   `easiermode axis` does the same by hand.
 - `-TiltCor 1` for lamellae / pretilted samples, `0` for flat holey carbon (`recon.tilt_cor` in `easiermode.yaml`;
   default 1). For holey-carbon grids set it to 0 by hand.
-- Lamella pretilt: a FIB lamella is tilted by its milling angle (e.g. 15 degrees) against the stage. easiermode does
-  NOT correct this (AreTomo3 tilt offset alpha0 = 0), so the lamella lies tilted in the tomogram. That is a valid
+- Lamella pretilt: a FIB lamella is tilted by its milling angle (e.g. 15 degrees) against the stage. By default
+  (`recon.pretilt: 0`) easiermode does not correct this, so the lamella lies tilted in the tomogram. That is a valid
   reconstruction (microscope frame), but it needs more Z: about (tomogram width across the tilt axis) x
   tan(pretilt), e.g. 760 nm x tan 15 = about 200 nm more. Check an XZ slice; if the lamella ends are cut, raise
-  `--thickness` (only step 8 runs again). Why not corrected: AreTomo3 estimates alpha0 from the CTF per tilt
-  series; on low-signal tissue lamellae (all milled at 15 degrees) it gave +9..+21 for two thirds but negative
-  values for 7 of 37, even within one lamella, so per-tilt-series estimates were not usable. Holey-carbon grids
-  have no pretilt.
+  `--thickness` (only step 8 runs again). To correct it, set `recon.pretilt: auto` (gui: Advanced card; or
+  `--set recon.pretilt=auto`): the angle of the first tilt collected (PACEtomo starts at the pretilt, e.g. -15)
+  is taken per tilt series, and the tilt angles are shifted by minus that (-15 -> +15) before AreTomo3, which
+  passes them on to the WarpTools import. Or give the angle yourself (`-15`). Changing it redoes steps 2-8.
+  Why not AreTomo3's own estimate (`-TiltCor 1`, alpha0): on low-signal tissue lamellae (all milled at
+  15 degrees) it gave +9..+21 for two thirds but negative values for 7 of 37, even within one lamella; and
+  AreTomo3 2.2.2 ignores a given offset (`-TiltCor 1 15`) without its CTF step. Holey-carbon grids have no
+  pretilt: keep 0.
 - Dark tilts are kept (`-DarkTol 0.01`), else the tilt count no longer matches on import.
 - `AreTomo failed` in the log must be 0: a failed tilt series could otherwise import an OLD alignment.
   easiermode stops before import when it sees failures.

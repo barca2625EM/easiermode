@@ -409,7 +409,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
                      fg='#1F2A44' if have else '#D64545').grid(row=i, column=1, sticky='w', padx=(0, 24))
             tk.Label(tbl, text=want or '?', font=FONT, bg='white').grid(row=i, column=2, sticky='w', padx=(0, 24))
             if act == 'ok':
-                tk.Label(tbl, text='● up to date', font=SMALL, bg='#e3f5e8', fg='#2E9E62', padx=6).grid(
+                tk.Label(tbl, text='up to date', font=SMALL, bg='#e3f5e8', fg='#2E9E62', padx=6).grid(
                     row=i, column=3, sticky='w')
             elif not mine:
                 tk.Label(tbl, text='read-only: ask who installed it', font=SMALL, fg='#6B7A90', bg='white').grid(
@@ -551,7 +551,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     def mark(step, st, detail=None):
         run['state'][step] = st
         bg, fg = BADGE.get(st, BADGE['pending'])
-        badges[step].config(text='● ' + st, bg=bg, fg=fg)
+        badges[step].config(text=st, bg=bg, fg=fg)
         if detail is not None:
             details[step].set(detail if len(detail) < 72 else detail[:69] + '...')
         done = sum(1 for k, _, _ in STEPS if run['state'].get(k) == 'done') + \

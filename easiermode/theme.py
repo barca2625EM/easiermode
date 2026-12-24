@@ -89,8 +89,14 @@ def fold(tk, frame, top, inner, inner_pack, expand, fam, title, fg=TEXT, bg=CARD
     """Card title with a fold arrow: a click on the arrow or the title hides the card's content (and shows it
     again). frame: the card; inner: its content, packed with inner_pack."""
     st = {'open': True}
-    arrow = tk.Label(top, text='▾', font=(fam, 13), fg=SUB, bg=bg, cursor='hand2')
-    arrow.pack(side='left', padx=(0, 8))
+    arrow = tk.Canvas(top, width=14, height=14, bg=bg, highlightthickness=0, cursor='hand2')
+    arrow.pack(side='left', padx=(0, 8))           # drawn, not a font character: some fonts have no triangles
+
+    def draw(open_):
+        arrow.delete('all')
+        pts = (2, 4, 12, 4, 7, 11) if open_ else (4, 2, 11, 7, 4, 12)    # pointing down (open) / right (folded)
+        arrow.create_polygon(*pts, fill=SUB, outline=SUB)
+    draw(True)
     lab = tk.Label(top, text=title, font=(fam, 14, 'bold'), fg=fg, bg=bg, cursor='hand2')
     lab.pack(side='left')
 
@@ -99,12 +105,12 @@ def fold(tk, frame, top, inner, inner_pack, expand, fam, title, fg=TEXT, bg=CARD
             inner.pack_forget()
             frame.pack_configure(expand=False, fill='x')
             top.pack_configure(pady=(12, 12))
-            arrow.config(text='▸')
+            draw(False)
         else:
             inner.pack(**inner_pack)
             frame.pack_configure(expand=expand, fill='both' if expand else 'x')
             top.pack_configure(pady=(12, 4))
-            arrow.config(text='▾')
+            draw(True)
         st['open'] = not st['open']
         w = frame                                       # a scrolling page: its scroll range follows the fold
         while w is not None:
@@ -117,7 +123,7 @@ def fold(tk, frame, top, inner, inner_pack, expand, fam, title, fg=TEXT, bg=CARD
     return toggle
 
 
-def tab_bar(root, nb, tk, fam, title='easiermode', subtitle='raw movies → tomograms'):
+def tab_bar(root, nb, tk, fam, title='easiermode', subtitle='raw movies -> tomograms'):
     """Replace the notebook's tabs by a soft header: the name, then one rounded button per tab (the chosen one
     blue). Call after the notebook is packed; returns redraw() (also run on every tab change)."""
     import tkinter.font as tkfont

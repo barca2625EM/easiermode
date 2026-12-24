@@ -430,7 +430,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 h.grid(row=0, column=i, sticky='w', padx=4)
                 tk.Label(h, text=lab, font=BOLD, bg='white').pack(side='left')
                 if i:
-                    x = tk.Label(h, text=' ✕ ', font=SMALL, fg=GRAY, bg='#EEF1F6', cursor='hand2')
+                    x = tk.Label(h, text=' x ', font=SMALL, fg=GRAY, bg='#EEF1F6', cursor='hand2')
                     x.pack(side='left', padx=6)
                     x.bind('<Button-1>', lambda e, lab=lab: remove(lab))
                 xy_labs.append(tk.Label(main, bg='black'))

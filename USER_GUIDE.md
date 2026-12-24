@@ -221,7 +221,8 @@ Tomogram thickness (`--thickness`, in A; 10 A = 1 nm): the height (z) of the rec
 default is 3000 A (300 nm). What thickness do you want?"
 - `3000` (default): fits many FIB lamellae (often about 150-250 nm thick).
 - Larger (e.g. `4000`-`6000`): thicker samples, or lamellae with a large milling angle (the lamella lies tilted by
-  its pretilt in the tomogram, which needs about 200 nm more at 15 degrees; docs/TROUBLESHOOTING.md), or to be sure both lamella surfaces are inside the volume
+  its pretilt in the tomogram, which needs about 200 nm more at 15 degrees, unless `recon.pretilt` corrects it;
+  section 8b, docs/TROUBLESHOOTING.md), or to be sure both lamella surfaces are inside the volume
   (a tilted or uneven lamella needs more room than its thickness). Cons: bigger files and a slower
   reconstruction, about in proportion.
 - Smaller (e.g. `2000`): thin samples; smaller and faster, but anything above or below is cut off.
@@ -654,13 +655,29 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 
 | Option | Default | What it does |
 |---|---|---|
-| `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). Lamella pretilt is not corrected, so a lamella lies tilted and needs extra room: check an XZ slice |
+| `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). A lamella lies tilted by its pretilt and needs extra room unless `--set recon.pretilt=auto` (below): check an XZ slice |
 | `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) or several with commas (`--denoise icecream,cryocare_icecream`: one after the other, each into its own `denoised_<method>/`; segment with input denoised uses the first) or `cryocare_icecream` (cryoCARE first, then IceCream trained on the cryoCARE-denoised halves: the cleanest, highest-contrast membranes, good to see and segment, but it removes the most real signal, so measure on `cryocare`; it also writes the cryoCARE-only tomograms to `denoised_cryocare/`, to compare and to use them if IceCream on top is not better (`denoise.cryocare_full: false` skips them); needs both envs; cost of both, plus about 5 min per tomogram for cryoCARE on each half) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
 | `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
+| `--set <section.key>=<value>` | - | an Advanced setting (below); give it once per setting, e.g. `--set recon.pretilt=auto --set recon.m_grid=3x3x20` |
 | `--defects auto` | auto (new projects) | hot/dead camera pixels go into a defect map for WarpTools (`none` = no map, or give a map file). On a project that ran without a map, `--defects auto` looks for them first and, if it finds any, redoes everything from motion correction |
+
+Advanced settings (`--set`, or the folded "Advanced" card of `easiermode gui`; written into `easiermode.yaml`, kept
+on the next `init`/`run`; the defaults suit most data):
+- `recon.pretilt` (0): lamella pretilt in degrees. `auto` reads it from each tilt series: the angle of the first
+  tilt taken (PACEtomo starts at the pretilt, e.g. -15), so the tilt angles are shifted by +15 before AreTomo3 and
+  the lamella lies flat in the tomogram. 0 = no correction (holey carbon, or tilt series started at 0). Or a
+  number (the stage angle at which the lamella is flat, e.g. -15). Changing it redoes steps 2-8.
+- `recon.m_grid` (1x1x20) / `recon.c_grid` (2x2x1): WarpTools motion and CTF models (patches X x Y x time
+  points); e.g. `3x3x20` corrects local motion in thick samples (slower). `recon.defocus_min` / `defocus_max`
+  (empty / 8 um), `recon.ctf_res` (empty = 2 x pixel size, in A): CTF search range and highest resolution used.
+- `recon.min_intensity` (0.3), `recon.aretomo_axis`, `recon.fix_axis180`, `recon.tilt_cor`, `recon.aretomo_atbin`,
+  `recon.bin`, `recon.tomo_apix`, `recon.halfmaps`, `compute.gpus` (e.g. `0,1`): the same as in `easiermode.yaml`,
+  where each line has a comment.
+A changed setting reruns only the steps it affects (motion/CTF settings: everything from motion correction).
+The easymode engine (`recon.engine: easymode`) does not take pretilt, defocus_min or c_grid; use the default engine.
 
 Time: about 4 min per tilt series per GPU for the reconstruction, plus about 3 min each for MissAlignment and
 denoising. All GPUs of the machine are used.

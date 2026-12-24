@@ -107,8 +107,8 @@ def easymode_json(s):
     return {
         'written_by': 'easiermode',
         'settings_extra': ('--bin %d%s' % (s['bin'], gain)).strip(),
-        'c_range_max': round(2 * s['proc_apix'], 4),
-        'motion_extra': '--m_grid 1x1x%d%s' % (s['frames'], dev),
+        'c_range_max': round(float(s['ctf_res']) if s.get('ctf_res') not in (None, '') else 2 * s['proc_apix'], 4),
+        'motion_extra': '--m_grid %s%s' % (s['m_grid'], dev),
         'tilt_cor': s['tilt_cor'],
         'aretomo_atbin': s['atbin'],
         'aretomo_extra': '-DarkTol 0.01',

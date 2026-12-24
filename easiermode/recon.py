@@ -52,6 +52,10 @@ RECON_DEFAULTS = {
     'defocus_max': 8,
     'fix_axis180': True,    # rotate TS whose AreTomo axis is tilt_axis+180 back, between step 4 and 5 (easiermode axis)
     'aretomo_axis': 'fixed',  # AreTomo3 tilt axis: fixed (-TiltAxis <axis> -1), refine (-TiltAxis <axis>), search (none)
+    'm_grid': '1x1x20',     # motion model: patches X x Y x time points (see MOTION_TIME_POINTS)
+    'defocus_min': None,    # CTF search from (um); None = WarpTools default
+    'ctf_res': None,        # frames CTF fitted up to (A); None = 2 x processing pixel
+    'pretilt': 0,           # lamella pretilt: 0, 'auto' (first tilt's angle) or degrees (see pretilt_offset)
 }
 AXIS_MODES = ('fixed', 'refine', 'search')
 
@@ -86,7 +90,10 @@ def recon_settings(cfg):
         'apix': float(acq['apix']),
         'dose': float(acq['dose_per_tilt']),
         'axis': float(acq['tilt_axis']),
-        'frames': MOTION_TIME_POINTS,       # m_grid 1x1x20 for every movie (see the note at MOTION_TIME_POINTS)
+        'm_grid': _grid(rec['m_grid'], 'recon.m_grid'),     # 1x1x20 by default (see MOTION_TIME_POINTS)
+        'defocus_min': rec.get('defocus_min'),
+        'ctf_res': rec.get('ctf_res'),
+        'pretilt': _pretilt(rec.get('pretilt')),
         'thickness': float(acq['thickness']),
         'gain': os.path.expanduser(acq['gain']) if acq.get('gain') else None,
         'gain_flags': list(acq.get('gain_flags') or []),
@@ -98,7 +105,7 @@ def recon_settings(cfg):
         'atbin': int(rec['aretomo_atbin']),
         'min_intensity': float(rec['min_intensity']),
         'halfmaps': bool(rec['halfmaps']),
-        'c_grid': str(rec['c_grid']),
+        'c_grid': _grid(rec['c_grid'], 'recon.c_grid'),
         'defocus_max': rec['defocus_max'],
         'gpus': (cfg.get('compute') or {}).get('gpus'),
         'aretomo': os.path.expanduser(str((cfg.get('envs') or {}).get('aretomo3') or '')),
@@ -110,6 +117,108 @@ def recon_settings(cfg):
         raise ValueError('recon.aretomo_axis must be fixed, refine or search (not %s)' % rec['aretomo_axis'])
     s['proc_apix'] = round(s['apix'] * 2 ** s['bin'], 4)
     return s
+
+
+def _grid(v, name):
+    """'3x3x20' (also 3X3x20) -> '3x3x20'; raises ValueError otherwise."""
+    t = str(v).strip().lower()
+    if not re.match(r'^[1-9]\d*x[1-9]\d*x[1-9]\d*$', t):
+        raise ValueError('%s must be X x Y x Z, e.g. 1x1x20 (not %s)' % (name, v))
+    return t
+
+
+def _pretilt(v):
+    """recon.pretilt -> 'auto' or degrees (float; 0 = none). Raises ValueError."""
+    if v is None or str(v).strip().lower() in ('', 'none', 'off', 'null'):
+        return 0.0
+    if str(v).strip().lower() == 'auto':
+        return 'auto'
+    try:
+        x = float(v)
+    except ValueError:
+        raise ValueError('recon.pretilt must be 0, auto or degrees, e.g. -15 (not %s)' % v)
+    if not -45 <= x <= 45:
+        raise ValueError('recon.pretilt %s is outside -45..45 degrees' % v)
+    return x
+
+
+def first_tilt_angle(mdoc):
+    """The angle of the first tilt taken (PACEtomo starts at the pretilt): the section whose frame file has the
+    lowest tilt number (..._tilt_001_angle_...), else the earliest DateTime, else the first section. None if the
+    mdoc cannot be read."""
+    secs, cur = [], None
+    try:
+        with open(mdoc, errors='replace') as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith('[ZValue'):
+                    cur = {}
+                    secs.append(cur)
+                elif cur is not None and '=' in line:
+                    k, v = (x.strip() for x in line.split('=', 1))
+                    cur[k] = v
+    except OSError:
+        return None
+    secs = [x for x in secs if 'TiltAngle' in x]
+    if not secs:
+        return None
+
+    def tilt_no(x):
+        m = re.search(r'_tilt_(\d+)_angle_', x.get('SubFramePath', ''))
+        return int(m.group(1)) if m else None
+    if all(tilt_no(x) is not None for x in secs):
+        first = min(secs, key=tilt_no)
+    else:
+        def when(x):
+            try:
+                return datetime.datetime.strptime(x.get('DateTime', ''), '%d-%b-%y  %H:%M:%S')
+            except ValueError:
+                return None
+        first = min(secs, key=when) if all(when(x) for x in secs) else secs[0]
+    try:
+        return float(first['TiltAngle'].split()[0])
+    except ValueError:
+        return None
+
+
+def pretilt_offset(s, ts):
+    """Degrees added to every tilt angle of ts before AreTomo3 (= -pretilt), so the lamella lies flat: a lamella
+    milled for a pretilt of -15 is flat at stage -15, i.e. its own angle is stage + 15. (offset, text)."""
+    p = s.get('pretilt') or 0.0
+    if p == 'auto':
+        a = first_tilt_angle(os.path.join(s['work'], MDOC_DIR, ts + '.mrc.mdoc'))
+        if a is None:
+            return 0.0, 'pretilt auto: first tilt angle not found in the mdoc -> 0'
+        a = round(a, 1)
+        return (0.0 if abs(a) < 0.5 else -a), 'pretilt auto: first tilt at %s deg' % _num(a)
+    return -float(p), 'pretilt %s deg' % _num(p)
+
+
+def apply_pretilt(stack_dir, ts, offset):
+    """Write <ts>.rawtlt = the stage angles (from ts_stack) + offset, before AreTomo3 reads it. The stage angles
+    are kept in <ts>.pretilt.json, so running it again (another offset) starts from them, and a new ts_stack
+    (fresh stage angles) is noticed. Returns the new angles."""
+    import json
+    raw = os.path.join(stack_dir, ts + '.rawtlt')
+    side = os.path.join(stack_dir, ts + '.pretilt.json')
+    with open(raw) as fh:
+        now = [float(x.split()[0]) for x in fh if x.strip()]
+    stage = now
+    try:
+        with open(side) as fh:
+            j = json.load(fh)
+        if len(j['stage']) == len(now) and all(abs(a + j['offset'] - b) < 0.006 for a, b in zip(j['stage'], now)):
+            stage = j['stage']                     # this file was written here before: start from the stage angles
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    new = [a + offset for a in stage]
+    tmp = raw + '.part'
+    with open(tmp, 'w') as fh:
+        fh.write(''.join('%.2f\n' % a for a in new))
+    os.replace(tmp, raw)
+    with open(side, 'w') as fh:
+        json.dump({'stage': stage, 'offset': offset}, fh)
+    return new
 
 
 def _num(x):
@@ -140,9 +249,11 @@ def warp_commands(s, ext='.tif'):
     c['settings_ts'] = ('WarpTools create_settings --folder_data tomostar --folder_processing warp_tiltseries '
                         '--output warp_tiltseries.settings --extension "*.tomostar" %s --tomo_dimensions %dx%dx%d'
                         % (common, x, y, z))
-    c[1] = ('WarpTools fs_motion_and_ctf --settings warp_frameseries.settings --m_grid 1x1x%d --c_grid %s '
+    dmin = ' --c_defocus_min %s' % _num(s['defocus_min']) if s.get('defocus_min') not in (None, '') else ''
+    res = s['ctf_res'] if s.get('ctf_res') not in (None, '') else 2 * s['proc_apix']
+    c[1] = ('WarpTools fs_motion_and_ctf --settings warp_frameseries.settings --m_grid %s --c_grid %s%s '
             '--c_defocus_max %s --c_use_sum --out_averages%s --perdevice 1 --c_range_max %s%s'
-            % (s['frames'], s['c_grid'], _num(s['defocus_max']), half, _num(2 * s['proc_apix']), dev))
+            % (s['m_grid'], s['c_grid'], dmin, _num(s['defocus_max']), half, _num(res), dev))
     c[2] = ('WarpTools ts_import --mdocs %s --frameseries warp_frameseries --tilt_exposure %s --min_intensity %s '
             '--dont_invert --output tomostar --override_axis %s'
             % (MDOC_DIR, _num(s['dose']), _num(s['min_intensity']), _num(s['axis'])))
@@ -633,6 +744,13 @@ def run_aretomo(s, runner, gpus, force=False):
                     return
                 ts = queue.pop(0)
             d = os.path.join('warp_tiltseries', 'tiltstack', ts)
+            if s.get('pretilt'):
+                try:
+                    off, why = pretilt_offset(s, ts)
+                    apply_pretilt(os.path.join(s['work'], d), ts, off)
+                    runner.say('[%s] %s -> tilt angles %+.1f deg before AreTomo3' % (ts, why, off))
+                except (OSError, ValueError) as e:
+                    runner.say('[%s] pretilt not applied: %s' % (ts, e))
             code, _ = runner.run(aretomo_command(s, d, gpu), warp=False, tag='[GPU %s %s] ' % (gpu, ts))
             ok = code == 0 and _has(os.path.join(s['work'], d), '.aln')
             with qlock:
@@ -804,8 +922,12 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
     c = warp_commands(s, ext)
     log('')
     log('Settings')
-    log('    movies        : %s/*%s, %s x %s px, %d frames per tilt, %d tilt series' % (
-        FRAMES_DIR, ext, s['image_size'][0], s['image_size'][1], s['frames'], n_ts))
+    log('    movies        : %s/*%s, %s x %s px, %d tilt series; motion model %s, CTF model %s' % (
+        FRAMES_DIR, ext, s['image_size'][0], s['image_size'][1], n_ts, s['m_grid'], s['c_grid']))
+    if s.get('pretilt'):
+        log('    pretilt       : %s (tilt angles shifted by -pretilt before AreTomo3: the lamella lies flat)'
+            % ('auto, the first tilt angle of each tilt series (PACEtomo)' if s['pretilt'] == 'auto'
+               else '%s deg' % _num(s['pretilt'])))
     log('    pixel         : %s A raw -> %s A processing (--bin %d) -> tomograms %s A' % (
         _num(s['apix']), _num(s['proc_apix']), s['bin'], _num(s['tomo_apix'])))
     log('    dose per tilt : %s e/A^2     tilt axis: %s (%s; recon.aretomo_axis)' % (
@@ -825,6 +947,9 @@ def run_recon(cfg, apply=False, steps='11111111', force_align=False, allow_faile
         if s['axis_mode'] == 'search':
             problems.append('recon.aretomo_axis: search works only with the easiermode engine (easymode always '
                             'gives AreTomo3 a tilt axis); use refine, or the default engine')
+        if s.get('pretilt') or s.get('defocus_min') not in (None, '') or s['c_grid'] != '2x2x1':
+            problems.append('recon.pretilt, recon.defocus_min and recon.c_grid work only with the easiermode engine '
+                            '(easymode runs those steps its own way); use the default engine')
         log('Command (run in %s, envs %s + %s):' % (work, envs.get('easymode'), envs.get('warp')))
         log('    ' + easymode_command(s, ext, steps, force_align))
         if s['fix_axis180'] and 4 in todo and any(i > 4 for i in todo):
