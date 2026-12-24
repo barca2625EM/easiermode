@@ -5,7 +5,8 @@
 A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
 numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
 Z slider, mouse-wheel zoom, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z;
-"Save GIF..." writes a GIF through Z to <work>/gifs/), a line "also:" per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
+"Save GIF..." writes a GIF through Z to <work>/gifs/; "Destripe this" writes this tomogram without its horizontal
+bands to <version>_destriped/), a line "also:" per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
 <work>/_excluded/ (after showing what and how many GB; "Put everything back" undoes it). Nothing is ever deleted here.
 """
 
@@ -61,7 +62,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     SMALL, BOLD = (FAM, 10), (FAM, 11, 'bold')
     GRAY, RED, GREEN = '#6B7A90', '#D64545', '#2E9E62'
     st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
-          'vers': {}, 'compare': [], 'segs': {}, 'overlay': set()}
+          'vers': {}, 'compare': [], 'segs': {}, 'overlay': set(), 'destriping': set()}
 
     # -- card: project and what to show --
     _, c0 = card(body, 'Project')
@@ -670,6 +671,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         ttk.Button(bar, text='Save GIF...', command=lambda: gif_dialog(top, ts, panels, nz, xy_size,
                                                                    zvar.get(), depth())).pack(side='left', padx=6)
         ttk.Button(bar, text='Close', command=top.destroy).pack(side='left', padx=6)
+        destripe_row(top, right, ts, path, shown, cmps, reopen)
+
         def zstep(d):
             scale.set(min(nz - 1, max(0, int(float(scale.get())) + d)))
         top.bind('<Up>', lambda e: zstep(1))
@@ -679,6 +682,96 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         top.bind('<Escape>', lambda e: top.destroy())
         top.bind('<bracketleft>', lambda e: e.widget is not dbox and depth_step(-1))
         top.bind('<bracketright>', lambda e: e.widget is not dbox and depth_step(1))
+
+    def destripe_row(top, right, ts, path, shown, cmps, reopen):
+        """'Destripe this': remove the horizontal bands of only this tomogram (CPU, about 1 min), into
+        <version>_destriped/; then 'Compare with destriped' shows it side by side."""
+        from . import destripe as ds
+        w = st['work']
+        rel = dict(tv.sources(w)).get(shown, '')
+        name = os.path.basename(path)
+        lab = rel + '_destriped'
+        row = tk.Frame(right, bg='white')
+        row.pack(fill='x', pady=(0, 4))
+        say = tk.StringVar()
+        b = ttk.Button(row, text='Destripe this')
+        b.pack(side='left')
+        lbl = tk.Label(row, textvariable=say, font=SMALL, fg=GRAY, bg='white', wraplength=420, justify='left')
+        lbl.pack(side='left', padx=8)
+
+        def compare():
+            st['vers'] = tv.versions(w)
+            if ts in st['vers'].get(lab, {}):
+                st['compare'] = [c for c in cmps if c != lab][:MAX_PANELS - 2] + [lab]
+                reopen()
+
+        def as_compare(text):
+            say.set(text)
+            if lab in cmps:
+                b.config(text='Compare with destriped', state='disabled')
+            else:
+                b.config(text='Compare with destriped', command=compare, state='normal')
+
+        def go():
+            size = os.path.getsize(path)
+            try:
+                free = shutil.disk_usage(w).free
+            except OSError:
+                free = None
+            if free is not None and free < size * 1.2:
+                messagebox.showerror('Destripe', 'Not enough free space: the destriped tomogram needs %.1f GB, '
+                                     'free there: %.1f GB.' % (size / 1e9, free / 1e9), parent=top)
+                return
+            if not messagebox.askokcancel('Destripe this?', 'Remove the horizontal bands of this one tomogram:\n\n'
+                                          '%s\n\nThe result is written to\n%s\n(%.1f GB%s). The tomogram itself '
+                                          'is not changed. CPU only, about 1 min.' % (
+                                              os.path.join(rel, name), os.path.join(lab, name), size / 1e9,
+                                              '' if free is None else '; free there: %.0f GB' % (free / 1e9)),
+                                          parent=top):
+                return
+            st['destriping'].add(path)
+            b.config(state='disabled')
+            lbl.config(fg=GRAY)
+            say.set('Destriping %s ... (CPU, about 1 min; you may close this window)' % ts)
+
+            def run():
+                try:
+                    _, pc = ds.one(w, rel, name)
+                    root.after(0, finished, '', pc)
+                except Exception as e:
+                    root.after(0, finished, str(e) or e.__class__.__name__, 0)
+            threading.Thread(target=run, daemon=True).start()
+
+        def finished(err, pc):
+            st['destriping'].discard(path)
+            if w == st['work']:                              # the new folder in the version menus
+                st['vers'] = tv.versions(w)
+                srcs = [s for s, _ in tv.sources(w)]
+                sbox['values'] = srcs
+                vbox['values'] = [s for s in srcs if s.startswith('denoised_')]
+            if not top.winfo_exists():
+                return
+            if err:
+                lbl.config(fg=RED)
+                say.set('Destripe FAILED: %s (see easiermode_destripe_*.log in the project folder)' % err)
+                b.config(state='normal')
+                return
+            lbl.config(fg=GREEN)
+            as_compare('Done: %s/%s (the bands were %.1f%% of the tomogram\'s spread).' % (lab, name, pc))
+
+        b.config(command=go)
+        why = ds.why_not(w, rel) if rel else 'no version folder'
+        if why:
+            b.config(state='disabled')
+            say.set('(%s)' % why)
+        elif path in st['destriping']:
+            b.config(state='disabled')
+            say.set('Destriping %s ... still running' % ts)
+        elif ds.is_done(w, rel, name):
+            as_compare('Already destriped: %s/%s' % (lab, name))
+        else:
+            say.set('Bands across the picture (bright / dark, the same in every Z)? Removes them from this '
+                    'tomogram only.')
 
     def gif_dialog(parent, ts, panels, nz, xy_size, z_now, depth=5):
         """Small window: Z range, every n-th slice, size, speed, file; makes the GIF in the background."""

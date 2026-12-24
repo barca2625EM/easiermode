@@ -188,6 +188,9 @@ seen on some lamellae, most visible after denoising) come from the tilt images, 
 `denoised_<method>_destriped/` (`--input raw` for the reconstructions -> `raw_destriped/`); with
 `destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram; only slow
 changes along Y that fill whole rows are removed (membranes, myelin layers and everything else stay).
+Only some tomograms have bands? Look at them in the Tomograms tab: in the large view of a denoised version,
+"Destripe this" writes only that tomogram to `denoised_<method>_destriped/` (about 1 min; the tomogram itself is not
+changed), then "Compare with destriped" shows both side by side. The command above later skips the ones done.
 
 Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D
 mask per feature and tomogram). Any of: `membrane`, `ribosome`, `microtubule`, `actin`, `intermediate_filament`,

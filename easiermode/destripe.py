@@ -13,7 +13,8 @@ anything that differs along X or Z stay as they are.
 
 The tomograms are not changed: the result goes to <input folder>_destriped/ (same file names). Light CPU work (no
 GPU), but it reads and writes every tomogram once. `easiermode post` runs it after denoising when
-denoise.destripe is true.
+denoise.destripe is true. The Tomograms tab's "Destripe this" (one(): only the tomogram you look at) is for when only
+some tomograms have bands; the command later skips the ones already done.
 """
 
 import glob
@@ -117,6 +118,59 @@ def run_folder(work, src, out, patterns, say):
     done = todo(work, src, out, patterns)[0]
     say('destripe: %d of %d done in %.1f min' % (len(names) - len(done), len(names), (time.time() - t0) / 60))
     return 1 if done else 0
+
+
+def why_not(work, src):
+    """'' if one tomogram of <work>/<src>/ may be destriped from the GUI now, else the reason (short text)."""
+    if not src.startswith('denoised_'):
+        return 'destripe works on a denoised version (pick one above)'
+    if src.endswith('_destriped'):
+        return 'this is already a destriped version'
+    try:
+        import yaml
+        with open(os.path.join(work, 'easiermode.yaml')) as fh:
+            if (yaml.safe_load(fh) or {}).get('viewer_copy'):
+                return 'this is a copy for viewing: destripe in the original project'
+    except Exception:
+        pass
+    from .config import detect_site
+    if detect_site() == 'hpc' and not os.environ.get('SLURM_JOB_ID'):
+        return 'not on an HPC submit node: open the GUI in an interactive session (srun / salloc)'
+    return ''
+
+
+def out_path(work, src, name):
+    """Where destripe puts <work>/<src>/<name>: <work>/<src>_destriped/<name>."""
+    return os.path.join(work, src.rstrip(os.sep) + '_destriped', name)
+
+
+def is_done(work, src, name):
+    """True if the destriped tomogram exists and is newer than the tomogram."""
+    o = out_path(work, src, name)
+    return os.path.isfile(o) and os.path.getmtime(o) >= os.path.getmtime(os.path.join(work, src, name))
+
+
+def one(work, src, name):
+    """Destripe one tomogram <work>/<src>/<name> into <src>_destriped/ (the Tomograms tab's "Destripe this").
+    The tomogram is not changed. Writes easiermode_destripe_<time>.log. Returns (output path, band strength in % of
+    the tomogram std); raises on an error (also logged)."""
+    log = Log()
+    work = os.path.abspath(os.path.expanduser(work))
+    srcp, dst = os.path.join(work, src, name), out_path(work, src, name)
+    log.header('destripe (one tomogram, from the Tomograms tab)', 'APPLY', work=work, input=srcp, output=dst)
+    t0 = time.time()
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        band, sd = destripe_file(srcp, dst)
+        pc = 100 * band / (sd or 1)
+        log('%s  band strength %.1f%% of the tomogram std (%.1f min)' % (name, pc, (time.time() - t0) / 60))
+        log('RESULT: done')
+        return dst, pc
+    except Exception as e:
+        log('RESULT: FAILED (%s)' % e)
+        raise
+    finally:
+        log.append_to(os.path.join(work, 'easiermode_destripe_%s.log' % time.strftime('%Y%m%d_%H%M%S')))
 
 
 def run_destripe(cfg, inp=None, apply=False, method=None):

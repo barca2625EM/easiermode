@@ -61,3 +61,44 @@ def test_command_is_dry_run_first_then_writes_and_resumes(tmp_path):
     assert not left and len(names) == 2
     assert destripe.folders(cfg, 'raw')[:2] == (RAW, 'raw_destriped')
     assert cli.main(['destripe', '--config', str(cfgp), '--input', 'raw']) == 1   # no raw tomograms here
+
+
+def test_one_tomogram_from_the_viewer(tmp_path, monkeypatch):
+    monkeypatch.delenv('SLURM_JOB_ID', raising=False)
+    monkeypatch.setattr('easiermode.config.detect_site', lambda: 'workstation')
+    work = str(tmp_path)
+    (tmp_path / 'easiermode.yaml').write_text('project:\n  work: %s\n' % work)
+    os.makedirs(os.path.join(work, 'denoised_iso'))
+    v, _ = _vol()
+    src = os.path.join(work, 'denoised_iso', 'TS_1_10.00Apx.mrc')
+    _write(src, v)
+    _write(os.path.join(work, 'denoised_iso', 'TS_2_10.00Apx.mrc'), v)
+    assert destripe.why_not(work, 'denoised_iso') == ''
+    assert 'denoised version' in destripe.why_not(work, RAW)
+    assert 'already' in destripe.why_not(work, 'denoised_iso_destriped')
+    assert not destripe.is_done(work, 'denoised_iso', 'TS_1_10.00Apx.mrc')
+    with mrcfile.open(src) as m:
+        before = m.data.copy()
+    out, pc = destripe.one(work, 'denoised_iso', 'TS_1_10.00Apx.mrc')
+    assert out == os.path.join(work, 'denoised_iso_destriped', 'TS_1_10.00Apx.mrc') and pc > 50
+    assert os.listdir(os.path.join(work, 'denoised_iso_destriped')) == ['TS_1_10.00Apx.mrc']   # only this one
+    assert destripe.is_done(work, 'denoised_iso', 'TS_1_10.00Apx.mrc')
+    with mrcfile.open(src) as m:
+        assert np.array_equal(m.data, before)                          # the tomogram itself is not changed
+    logs = [f for f in os.listdir(work) if f.startswith('easiermode_destripe_')]
+    assert len(logs) == 1 and 'RESULT: done' in open(os.path.join(work, logs[0])).read()
+    left, names = destripe.todo(work, 'denoised_iso', 'denoised_iso_destriped', ['*.mrc'])
+    assert left == ['TS_2_10.00Apx.mrc']                               # the command later does only the rest
+
+
+def test_not_on_a_copy_or_a_login_node(tmp_path, monkeypatch):
+    work = str(tmp_path)
+    (tmp_path / 'easiermode.yaml').write_text('viewer_copy:\n  from_work: /elsewhere\n')
+    monkeypatch.setattr('easiermode.config.detect_site', lambda: 'workstation')
+    assert 'copy for viewing' in destripe.why_not(work, 'denoised_iso')
+    (tmp_path / 'easiermode.yaml').write_text('project: {}\n')
+    monkeypatch.setattr('easiermode.config.detect_site', lambda: 'hpc')
+    monkeypatch.delenv('SLURM_JOB_ID', raising=False)
+    assert 'interactive session' in destripe.why_not(work, 'denoised_iso')
+    monkeypatch.setenv('SLURM_JOB_ID', '123')
+    assert destripe.why_not(work, 'denoised_iso') == ''
