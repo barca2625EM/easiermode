@@ -13,12 +13,17 @@ changed.
   stitch(mrc, ...)    one montage as a picture (uint8, y up as SerialEM and 3dmod show it), binned to max_size
   sections(mrc)       what a file holds: its montages, or (any other .mrc, e.g. a single view image) its slices
   picture(mrc, n)     montage n stitched, or slice n of a file that is not a montage
+  finer(...), lay()   navigator maps with much finer pixels (e.g. PACEtomo's View pictures on a Search map), laid
+                      on a map where the navigator puts them
 """
 
 import os
 import re
 
 KEYS = ('AlignedPieceCoordsVS', 'AlignedPieceCoords', 'PieceCoordinates')
+PACE_PICTURE = re.compile(r'_tgt_\d+(_view)?\.mrc$')     # PACEtomo's target and View pictures: not maps to list
+PACE_TARGET = re.compile(r'_tgt_\d+\.mrc$')               # PACEtomo's target pictures (Record): not laid on maps
+FINER = (2.0, 50.0)       # laid on a map: navigator maps with pixels this many times finer than the map's
 
 
 def read_mdoc(path):
@@ -57,9 +62,10 @@ def is_montage(mrc):
     return False
 
 
-def maps(folder):
+def maps(folder, nav=None):
     """[(file, number of montages)] of the montage maps directly in folder (one listing; the .mdoc of each map is
-    read, nothing else)."""
+    read, nothing else). nav (nav_maps(folder)) given: also the single-picture maps the navigator has (e.g. one
+    Search picture per grid square), with their number of slices; not PACEtomo's target and View pictures."""
     try:
         names = sorted(os.listdir(folder))
     except OSError:
@@ -72,6 +78,15 @@ def maps(folder):
                 out.append((p, len(pieces(p + '.mdoc'))))
             except (OSError, ValueError):
                 continue
+    have = set(p for p, _ in out)
+    for name in sorted(set(k[0] for k in (nav or {}))):
+        p = os.path.join(folder, name)
+        if p in have or PACE_PICTURE.search(name) or name not in names:
+            continue
+        try:
+            out.append((p, len(sections(p)[1])))
+        except Exception:
+            continue
     return out
 
 
@@ -307,6 +322,85 @@ def to_picture(mx, my, frm, b):
     top)."""
     x0, y0, w, h = frm
     return (mx - x0) / float(b), (y0 + h - my) / float(b)
+
+
+def _scale(item):
+    """Map pixels per um of a navigator map item."""
+    m = [float(v) for v in item['MapScaleMat'].split()]
+    return abs(m[0] * m[3] - m[1] * m[2]) ** 0.5
+
+
+def map_to_stage(item, mx, my):
+    """Map pixel (the map file's frame, y up) -> stage position (um): stage_to_map() turned back. Works on arrays."""
+    m = [float(v) for v in item['MapScaleMat'].split()]
+    cx, cy = (float(v) for v in item['StageXYZ'].split()[:2])
+    w, h = (float(v) for v in item['MapWidthHeight'].split()[:2])
+    u, v = mx - w / 2.0, h / 2.0 - my
+    det = m[0] * m[3] - m[1] * m[2]
+    return cx + (m[3] * u - m[1] * v) / det, cy + (-m[2] * u + m[0] * v) / det
+
+
+def finer(nav, mrc, n, folder=None, ratio=FINER):
+    """[(file, section, navigator item)] of the navigator maps whose middle lies on montage n of map mrc and whose
+    pixels are ratio[0]..ratio[1] times finer than the map's (e.g. PACEtomo's View pictures on a Search picture of
+    a grid square). Single pictures only (no montages: too much to read) and not PACEtomo's target pictures (Record
+    magnification, as big as the tomogram). Only files that exist."""
+    folder = folder or os.path.dirname(mrc)
+    it = (nav or {}).get((os.path.basename(mrc), n))
+    if not it:
+        return []
+    k = _scale(it)
+    frm = frame(mrc, n)
+    out = []
+    for (name, s), vi in sorted((nav or {}).items(), key=lambda kv: [int(t) if t.isdigit() else t
+                                                                         for t in re.split(r'(\d+)', kv[0][0])]):
+        if (name, s) == (os.path.basename(mrc), n) or 'StageXYZ' not in vi or 'MapWidthHeight' not in vi or \
+                PACE_TARGET.search(name) or vi.get('MapMontage', '0') not in ('0', ''):
+            continue
+        try:
+            r = _scale(vi) / k
+            sx, sy = (float(v) for v in (vi.get('RawStageXY') or vi['StageXYZ']).split()[:2])
+        except (KeyError, ValueError, ZeroDivisionError):
+            continue
+        if not ratio[0] <= r <= ratio[1]:
+            continue
+        mx, my = stage_to_map(it, sx, sy)
+        if not (frm[0] <= mx <= frm[0] + frm[2] and frm[1] <= my <= frm[1] + frm[3]):
+            continue
+        p = os.path.join(folder, name)
+        if os.path.isfile(p):
+            if vi.get('RawStageXY'):            # checked (cells on a grid square, View on Search): the stage the picture
+                vi = dict(vi, StageXYZ=vi['RawStageXY'])   # was taken at fits within 0.5 um; StageXYZ was up to 3 um off
+            out.append((p, s, vi))
+    return out
+
+
+def lay(src, bv, frmv, vitem, mitem, frm, b, cols, rows):
+    """Where a finer map (src: its picture(), binned bv, frame frmv, navigator item vitem) falls on a map (item
+    mitem, frame frm, picture binned b): its values at the map picture places (cols, rows) (arrays) and which of
+    them it covers. Returns (values, inside) with the shape of cols."""
+    import numpy as np
+    from scipy import ndimage as ndi
+    mx = frm[0] + np.asarray(cols, np.float64) * b
+    my = frm[1] + frm[3] - np.asarray(rows, np.float64) * b
+    sx, sy = map_to_stage(mitem, mx, my)
+    vx, vy = stage_to_map(vitem, sx, sy)
+    c, r = to_picture(vx, vy, frmv, bv)
+    h, w = src.shape
+    inside = (c >= 0) & (c <= w - 1) & (r >= 0) & (r <= h - 1)
+    vals = ndi.map_coordinates(src, [np.clip(r, 0, h - 1).ravel(), np.clip(c, 0, w - 1).ravel()], order=1)
+    return vals.reshape(np.shape(c)), inside & (src[np.clip(r, 0, h - 1).astype(int),
+                                                    np.clip(c, 0, w - 1).astype(int)] != 0)
+
+
+def outline(vitem, frmv, mitem, frm, b):
+    """The 4 corners (column, row) of a finer map (navigator item vitem, frame frmv) on a map picture (item mitem,
+    frame frm, binned b)."""
+    out = []
+    for x, y in ((0, 0), (frmv[2], 0), (frmv[2], frmv[3]), (0, frmv[3])):
+        sx, sy = map_to_stage(vitem, frmv[0] + x, frmv[1] + y)
+        out.append(to_picture(*stage_to_map(mitem, sx, sy), frm=frm, b=b))
+    return out
 
 
 def targets(folder):

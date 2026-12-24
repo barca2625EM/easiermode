@@ -15,6 +15,11 @@ by the same small amount when PACEtomo's target pictures (*_tgt_NNN.mrc) show th
 list to select it;
 double-click (or "Open in Tomograms") opens its tomogram, when the project has one.
 
+"View pictures" (off by default): the pictures in the navigator with much finer pixels than the map (e.g. PACEtomo's
+View picture of each area, TS_N_tgt_001_view.mrc, on a Search picture of a grid square, where cells are hard to see)
+are laid on the map where the navigator puts them (within about 0.5 um), outlined in blue. They are read only when
+the box is ticked, once per map.
+
 Mouse wheel: zoom; drag: move; double-click on the map: whole map; the sliders set the contrast; "Save PNG..."
 writes what is shown (with the markers when they are on). The map files are only read.
 """
@@ -27,6 +32,8 @@ from . import mapfit
 from . import mapview as mv
 
 VIEW_W, VIEW_H = 820, 560
+LAY_SIZE = 1024          # laid pictures (View pictures) are kept binned to this longest side
+LAY = '#7FD1FF'
 MAX_SIZE = 4096          # stitched maps are binned to this longest side; zoomed in, the part shown is read again
 ZOOM_PX = 8              # the most zoom: one pixel of the file is this many screen pixels
 HAVE, NOT = '#3BB273', '#F2C14E'     # marker colours: tomogram in the project / not (yet)
@@ -106,6 +113,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
     fit_on = tk.BooleanVar(value=True)
     ttk.Checkbutton(row2, text='Fit to map', variable=fit_on, command=lambda: fit_changed()).pack(side='left',
                                                                                                   padx=(6, 0))
+    views_on = tk.BooleanVar(value=False)
+    ttk.Checkbutton(row2, text='View pictures', variable=views_on, command=lambda: views_changed()).pack(
+        side='left', padx=(6, 0))
     info = tk.StringVar(value='')
     tk.Label(row2, textvariable=info, font=(FAM, 10), fg=GRAY, bg=bg).pack(side='left', padx=12)
 
@@ -127,6 +137,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
              justify='left').pack(anchor='w', pady=(4, 0))
     fitmsg = tk.StringVar(value='')
     tk.Label(side, textvariable=fitmsg, font=(FAM, 9), fg=GRAY, bg=bg, justify='left', wraplength=180).pack(
+        anchor='w', pady=(6, 0))
+    vmsg = tk.StringVar(value='')
+    tk.Label(side, textvariable=vmsg, font=(FAM, 9), fg=GRAY, bg=bg, justify='left', wraplength=180).pack(
         anchor='w', pady=(6, 0))
 
     row3 = tk.Frame(parent, bg=bg)
@@ -173,12 +186,12 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         message('looking for SerialEM maps in %s ...' % d)
 
         def job():
-            found = mv.maps(d) if d else []
             if d not in st['navs']:                       # navigator and targets: read once per folder
                 try:
                     st['navs'][d] = (mv.nav_maps(d), mv.targets(d))
                 except Exception:
                     st['navs'][d] = ({}, {})
+            found = mv.maps(d, st['navs'][d][0]) if d else []      # with single-picture maps the navigator has
             root.after(0, scanned, d, found)
         threading.Thread(target=job, daemon=True).start()
 
@@ -280,8 +293,10 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         h, w = img.shape
         info.set('%d x %d px shown (binned %d)%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else ''))
         set_marks(marks)
+        st['lays_now'] = None
         redraw()
         start_fit(gen, p, sec, img, b, marks)
+        start_views(gen)
 
     # ---- fit the markers to the map picture (mapfit) ----
     def start_fit(gen, p, sec, img, b, marks):
@@ -336,6 +351,137 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             fitmsg.set('Fit to map: %s; open a map to use it.' % ('on' if fit_on.get() else 'off'))
             return
         apply_fit()
+
+    # ---- finer navigator pictures (View pictures) laid on the map ----
+    def start_views(gen):
+        """Tick on: find the finer pictures on the shown map, read them (once per map) and lay them on it."""
+        st['lays_now'] = None
+        if not views_on.get() or st['img'] is None:
+            vmsg.set('')
+            return
+        p, sec, b = st['src']
+        key = (p, sec, b)
+        if key in st.setdefault('lays', {}):
+            views_read(gen, key, st['lays'][key], '')
+            return
+        nav = st['navs'].get(st.get('folder'), ({}, {}))[0]
+        mitem = nav.get((os.path.basename(p), sec))
+        if not mitem:
+            vmsg.set('View pictures: this map is not in the navigator (.nav), so where they go is not known.')
+            return
+        try:
+            found = mv.finer(nav, p, sec)
+        except Exception as e:
+            vmsg.set('View pictures: error: %s' % e)
+            return
+        if not found:
+            st['lays'][key] = []
+            views_read(gen, key, [], '')
+            return
+        img, frm = st['img'], mv.frame(p, sec)
+        vmsg.set('View pictures: reading 0 of %d ...' % len(found))
+
+        def job():
+            out, bad = [], []
+            for i, (vp, vs, vi) in enumerate(found):
+                root.after(0, lambda i=i: alive() and gen == st['gen'] and
+                           vmsg.set('View pictures: reading %d of %d ...' % (i + 1, len(found))))
+                try:
+                    out.append(lay_one(vp, vs, vi, mitem, frm, b, img))
+                except Exception as e:
+                    bad.append('%s (%s)' % (os.path.basename(vp), e))
+            root.after(0, lambda: alive() and views_read(gen, key, [v for v in out if v], '; '.join(bad)))
+        threading.Thread(target=job, daemon=True).start()
+
+    def lay_one(vp, vs, vi, mitem, frm, b, img):
+        """One finer picture, ready to draw: its picture, where it goes, and its contrast turned to the map's."""
+        src, bv = mv.picture(vp, vs, max_size=LAY_SIZE, raw=True)
+        frmv = mv.frame(vp, vs)
+        corners = mv.outline(vi, frmv, mitem, frm, b)
+        cs, rs = [c for c, _ in corners], [r for _, r in corners]
+        H, W = img.shape
+        c0, c1 = max(0, int(min(cs))), min(W, int(max(cs)) + 2)
+        r0, r1 = max(0, int(min(rs))), min(H, int(max(rs)) + 2)
+        if c1 <= c0 or r1 <= r0:
+            return None
+        rr, cc = np.mgrid[r0:r1, c0:c1]
+        vals, ins = mv.lay(src, bv, frmv, vi, mitem, frm, b, cc, rr)
+        under = img[r0:r1, c0:c1]
+        ok = ins & (under != 0)
+        g, o = 1.0, 0.0
+        if ok.sum() > 50:                          # the picture's 5..95 % range -> the map's there
+            v5, v95 = np.percentile(vals[ok], (5, 95))
+            m5, m95 = np.percentile(under[ok], (5, 95))
+            g = (m95 - m5) / max(v95 - v5, 1e-6)
+            o = m5 - g * v5
+        return {'name': os.path.basename(vp), 'src': src, 'bv': bv, 'frm': frmv, 'item': vi, 'mitem': mitem,
+                'mfrm': frm, 'b': b, 'g': g, 'o': o, 'box': (c0, r0, c1, r1), 'corners': corners}
+
+    def views_read(gen, key, lays, bad):
+        st['lays'] = {key: lays}                    # the pictures of one map in memory
+        if gen != st['gen'] or not views_on.get():
+            return
+        st['lays_now'] = lays
+        if lays:
+            names = []
+            for v in lays:                          # TS_6_tgt_001_view.mrc -> TS_6; other files by name, once
+                n = v['name'].split('_tgt_')[0]
+                if n not in names:
+                    names.append(n)
+            vmsg.set('View pictures: %d laid on this map (outlined in blue): %s%s' % (
+                len(lays), ', '.join(names[:6]) + (' ...' if len(names) > 6 else ''),
+                '. Not read: %s' % bad if bad else ''))
+        else:
+            vmsg.set('View pictures: none on this map%s.' % (' (not read: %s)' % bad if bad else
+                                                             ' (no navigator picture with much finer pixels lies '
+                                                             'on it)'))
+        redraw()
+
+    def views_changed():
+        if st['img'] is None:
+            vmsg.set('View pictures: %s; open a map to use it.' % ('on' if views_on.get() else 'off'))
+            return
+        if views_on.get():
+            start_views(st['gen'])
+        else:
+            st['lays_now'] = None
+            vmsg.set('')
+            redraw()
+
+    def lay_shift():
+        """The laid pictures move with the tilt series markers when Fit to map moved them."""
+        r = st.get('fit')
+        return (r['dx'], r['dy']) if r and r.get('ok') and fit_on.get() else (0.0, 0.0)
+
+    def laid(crop, key):
+        """crop (the shown part: picture pixels x0, y0, cw, ch of key) with the laid pictures drawn in."""
+        lays = st.get('lays_now') if views_on.get() else None
+        if not lays:
+            return crop
+        dx, dy = lay_shift()
+        ck = (key, crop.shape, id(lays), dx, dy)
+        if st.get('comp') and st['comp'][0] == ck:
+            return st['comp'][1]
+        _, x0, y0, cw, ch = key
+        R, C = crop.shape
+        out = np.array(crop, dtype=np.float32, copy=True)
+        for v in lays:
+            c0, r0, c1, r1 = v['box']
+            c0, c1, r0, r1 = c0 + dx, c1 + dx, r0 + dy, r1 + dy
+            if c1 < x0 or c0 > x0 + cw or r1 < y0 or r0 > y0 + ch:
+                continue
+            j0, j1 = max(0, int((c0 - x0) * C / cw)), min(C, int((c1 - x0) * C / cw) + 2)
+            i0, i1 = max(0, int((r0 - y0) * R / ch)), min(R, int((r1 - y0) * R / ch) + 2)
+            if j1 <= j0 or i1 <= i0:
+                continue
+            jj, ii = np.meshgrid(np.arange(j0, j1), np.arange(i0, i1))
+            cols = x0 + (jj + 0.5) * cw / float(C) - 0.5 - dx
+            rows = y0 + (ii + 0.5) * ch / float(R) - 0.5 - dy
+            vals, ins = mv.lay(v['src'], v['bv'], v['frm'], v['item'], v['mitem'], v['mfrm'], v['b'], cols, rows)
+            sub = out[i0:i1, j0:j1]
+            sub[ins] = np.maximum(vals[ins] * v['g'] + v['o'], 1e-3)
+        st['comp'] = (ck, out)
+        return out
 
     # ---- tilt series markers and list ----
     def colour(ts):
@@ -418,6 +564,7 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         else:
             crop = img[y0:y0 + ch, x0:x0 + cw]
             sharpen(key, k)
+        crop = laid(crop, key)
         l, h = levels()
         g = (np.clip((crop - l) / (h - l), 0, 1) * 255).astype(np.uint8)
         g[crop == 0] = 0
@@ -500,8 +647,16 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         st['photo'] = tk.PhotoImage(data=b'P5 %d %d 255\n' % im.size + im.tobytes(), format='PPM')
         cv.delete('all')
         cv.create_image(w // 2, h // 2, image=st['photo'])
+        ox, oy = w // 2 - im.size[0] // 2, h // 2 - im.size[1] // 2
+        if views_on.get() and st.get('lays_now'):
+            x0, y0, cw, ch, k = st['view']
+            dx, dy = lay_shift()
+            for v in st['lays_now']:
+                pts = []
+                for c, r in v['corners']:
+                    pts += [ox + (c + dx - x0) * k, oy + (r + dy - y0) * k]
+                cv.create_polygon(*pts, outline=LAY, fill='', width=1)
         if marks_on.get():
-            ox, oy = w // 2 - im.size[0] // 2, h // 2 - im.size[1] // 2
             boxes = []                                    # names drawn so far: a name that would cover one is left out
             pts = placed(ox, oy)
             fr = st.get('fit')

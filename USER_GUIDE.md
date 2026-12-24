@@ -508,6 +508,14 @@ so all circles sit off their real place by the same amount. PACEtomo saves a pic
 enough of them agree on one shift, moves all circles by it. The line under the list says by how much (grey dots:
 where the stage says), or why the circles were not moved (too few target pictures, they do not agree, or a grid map
 too coarse to compare). Untick it to see the stage positions.
+Maps of single pictures that the navigator knows (e.g. `maps.mrc`: one Search picture per grid square, for cells
+spread on the squares) are listed too, slice by slice; PACEtomo's own target and View pictures are not listed.
+"View pictures" (off by default): cells are hard to see on a Search picture, but PACEtomo also takes a View picture
+of each area (`TS_N_tgt_001_view.mrc`, about 10 times finer). Tick it and every navigator picture with much finer
+pixels than the map shown (2 to 50 times) is laid on the map where the navigator puts it (within about 0.5 um),
+outlined in blue, its contrast matched to the map; on the grid map the Search pictures are laid too. They are read
+when the box is ticked (about 1 to 3 s per map the first time) and the line under the list says how many; a lamella
+map, itself made of View pictures, gets none.
 The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
 
 Only want to look, without the tools (another lab, a laptop)? "Viewer only" in the Setup window

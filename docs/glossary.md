@@ -105,3 +105,5 @@ Plain one-line explanations for cryo-ET people who are new to programming. Add n
 - **navigator (`.nav`)**: SerialEM's list of maps and points; for each map it stores where it is on the stage and how stage positions turn into map pixels, which is how the Maps tab knows where each tilt series was taken
 - **PACEtomo targets (`*_tgts.txt`)**: the file PACEtomo writes per lamella with the stage position of each tilt series (target) it collected
 - **target picture (`*_tgt_NNN.mrc`)**: the picture PACEtomo takes of each target before its tilt series, at the same place as the 0 degree image; the Maps tab's "Fit to map" finds them on the map to correct a small offset of the map picture
+- **View picture (`*_tgt_001_view.mrc`)**: the picture PACEtomo takes at View magnification (low dose, about 10 nm per pixel) of the area of a targets file; the Maps tab's "View pictures" lays it on a coarser map (e.g. a Search picture of a grid square)
+- **Search picture**: a low-dose picture at Search magnification (about 76 nm per pixel), e.g. one per grid square to find cells; coarser than View, finer than the grid map
