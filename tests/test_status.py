@@ -101,3 +101,44 @@ def test_status_missalignment_and_post_rows(tmp_path):
     assert parsed[0][3] == 31 and parsed[1][3] == 50
     extra = output_rows(str(work), {'denoised_iso', 'segmented'})
     assert [r[0] for r in extra] == ['denoise -> denoised_ddw/']
+
+
+def test_denoise_now_reads_the_newest_log(tmp_path):
+    import time
+    from easiermode import status
+    w = tmp_path
+    (w / 'cryocare' / 'halves_tmp').mkdir(parents=True)
+    (w / 'icecream_cc').mkdir()
+    t = time.time()
+    (w / 'cryocare' / 'train.log').write_text('Epoch 1/100\n...\nEpoch 37/100\n200/200 [====] - loss: 4.0\n')
+    assert status.denoise_now(str(w), 'cryocare_icecream', 10, now=t) == (
+        'cryoCARE training: epoch 37/100 (36%) (step 2 of 7)', 36)
+    (w / 'cryocare' / 'predict_odd.log').write_text('81%| 208/256 [02:02<00:28, 1.67it/s]\r')
+    for i in range(4):
+        (w / 'cryocare' / 'halves_tmp' / ('TS_%d.mrc' % i)).write_text('')
+    os.utime(w / 'cryocare' / 'predict_odd.log', (t + 1, t + 1))
+    assert status.denoise_now(str(w), 'cryocare_icecream', 10, now=t + 2) == (
+        'cryoCARE on the odd halves: 4/10 tomograms (40%) (step 5 of 7)', 40)
+    (w / 'icecream_cc' / 'train.log').write_text(
+        'Training:  57%|#   | 14291/25000 [3:41:06<2:47:20,  1.07it/s, loss=0.09]\r'
+        'Training:  57%|#   | 14292/25000 [3:41:07<2:48:08,  1.06it/s, loss=0.09]')
+    os.utime(w / 'icecream_cc' / 'train.log', (t + 3, t + 3))
+    assert status.denoise_now(str(w), 'cryocare_icecream', 10, now=t + 4) == (
+        'IceCream training 14292/25000 (57%), about 2:48:08 left (step 6 of 7)', 57)
+    assert status.denoise_now(str(w), 'cryocare_icecream', 10, now=t + 3 + 3600) == ('', None)   # old: not running
+    assert status.denoise_now(str(w), 'iso', 10, now=t) == ('', None)
+
+
+def test_running_denoise_row(tmp_path):
+    from easiermode import status
+    rec = tmp_path / 'warp_tiltseries' / 'reconstruction'
+    rec.mkdir(parents=True)
+    for i in range(3):
+        (rec / ('TS_%d_10.00Apx.mrc' % i)).write_text('')
+    (tmp_path / 'icecream').mkdir()
+    (tmp_path / 'icecream' / 'train.log').write_text('Training: 10%| | 2500/25000 [0:40:00<6:00:00, 1.0it/s]')
+    cfg = {'project': {'work': str(tmp_path)}, 'recon': {'tomo_apix': 10.0},
+           'denoise': {'enabled': True, 'method': 'icecream'}}
+    row = status.post_stages(cfg, str(tmp_path))[0]
+    assert row[1] == 'running' and row[2].startswith('now: IceCream training 2500/25000 (10%)')
+    assert row[2].endswith('tomograms 0/3 (  0%) -> denoised_icecream/')

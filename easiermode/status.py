@@ -27,6 +27,82 @@ ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 CHUNK = 4 * 1024 * 1024
 
 
+ACTIVE_S = 20 * 60          # a denoise log written in the last 20 min: that step is running now
+TQDM_RE = re.compile(r'(\d+)/(\d+) \[([0-9:]+)<([0-9:]+)')
+EPOCH_RE = re.compile(r'Epoch (\d+)/(\d+)')
+
+
+def _tail_text(path, max_bytes):
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as fh:
+            fh.seek(max(0, size - max_bytes))
+            return fh.read().decode('utf-8', errors='replace').replace('\r', '\n')
+    except OSError:
+        return ''
+
+
+def denoise_steps(method):
+    """[(log glob in the work folder, what it does, how to read its progress)] of a trained denoise method, in
+    the order they run. how: 'epoch' (keras Epoch k/n), 'tqdm' (k/n [time<left]), 'files:<folder>' (tomograms
+    written so far into that temporary folder) or ''."""
+    steps = []
+    if method in ('cryocare', 'cryocare_icecream'):
+        steps += [('cryocare/extract.log', 'cryoCARE: preparing training data', ''),
+                  ('cryocare/train.log', 'cryoCARE training', 'epoch'),
+                  ('cryocare/predict.log', 'cryoCARE denoising', 'files:cryocare/predict_tmp')]
+    if method == 'cryocare_icecream':
+        steps += [('cryocare/predict_even.log', 'cryoCARE on the even halves', 'files:cryocare/halves_tmp'),
+                  ('cryocare/predict_odd.log', 'cryoCARE on the odd halves', 'files:cryocare/halves_tmp')]
+    if method in ('icecream', 'cryocare_icecream'):
+        d = 'icecream' if method == 'icecream' else 'icecream_cc'
+        steps += [(d + '/train.log', 'IceCream training', 'tqdm'),
+                  (d + '/predict_gpu*.log', 'IceCream denoising', 'files:%s/predict_tmp' % d)]
+    return steps
+
+
+def denoise_now(work, method, total, now=None):
+    """What a trained denoise method (cryocare, icecream, cryocare_icecream) is doing now, from the newest of its
+    logs: (text, percent or None), or ('', None) when none was written in the last ACTIVE_S seconds. Reads only
+    the tail of one log and lists at most one folder."""
+    import glob
+    now = time.time() if now is None else now
+    steps = denoise_steps(method)
+    best = None
+    for i, (pat, what, how) in enumerate(steps):
+        for f in glob.glob(os.path.join(work, pat)):
+            try:
+                t = os.path.getmtime(f)
+            except OSError:
+                continue
+            if best is None or t > best[0]:
+                best = (t, i, f)
+    if best is None or now - best[0] > ACTIVE_S:
+        return '', None
+    _, i, f = best
+    _, what, how = steps[i]
+    step = 'step %d of %d' % (i + 1, len(steps))
+    if how == 'tqdm':
+        m = TQDM_RE.findall(_tail_text(f, 4096))
+        if m:
+            k, n, _, left = m[-1]
+            k, n = int(k), int(n)
+            pc = int(100.0 * k / n) if n else None
+            return '%s %d/%d (%d%%), about %s left (%s)' % (what, k, n, pc, left, step), pc
+    elif how == 'epoch':
+        m = EPOCH_RE.findall(_tail_text(f, 262144))
+        if m:
+            k, n = int(m[-1][0]), int(m[-1][1])
+            pc = int(100.0 * (k - 1) / n) if n else None
+            return '%s: epoch %d/%d (%d%%) (%s)' % (what, k, n, pc, step), pc
+    elif how.startswith('files:'):
+        k = len([x for x in (_ls(os.path.join(work, how[6:])) or []) if x.endswith('.mrc')])
+        if total:
+            pc = int(100.0 * min(k, total) / total)
+            return '%s: %d/%d tomograms (%d%%) (%s)' % (what, k, total, pc, step), pc
+    return '%s (%s)' % (what, step), None
+
+
 def _ls(path):
     try:
         return os.listdir(path)
@@ -178,10 +254,15 @@ def post_stages(cfg, work, n_expected=None):
         for i, m in enumerate(d['methods']):           # several methods: one row each, in the order they run
             dm = d if i == 0 and len(d['methods']) == 1 else post_settings(cfg, method=m)['denoise']
             k = len([x for x in (_ls(os.path.join(work, dm['output'])) or []) if x.endswith('.mrc')])
-            rows.append(('denoise (%s)' % m, _state(k, n),
-                         'tomograms %s -> %s/%s' % (_progress(k, n), dm['output'],
-                                                    '' if len(d['methods']) == 1 else
-                                                    ' (method %d of %d)' % (i + 1, len(d['methods'])))))
+            state = _state(k, n)
+            detail = 'tomograms %s -> %s/%s' % (_progress(k, n), dm['output'], '' if len(d['methods']) == 1 else
+                                                ' (method %d of %d)' % (i + 1, len(d['methods'])))
+            if state != 'done' and m in ('cryocare', 'icecream', 'cryocare_icecream'):
+                now, pc = denoise_now(work, m, n)
+                if now:                                  # training or halves: no tomogram yet, but running
+                    state = 'running'
+                    detail = 'now: %s; %s' % (now, detail)
+            rows.append(('denoise (%s)' % m, state, detail))
     else:
         rows.append(('denoise', 'skipped', 'off (denoise.enabled)'))
     if g['enabled']:

@@ -608,7 +608,7 @@ def main(work=None):
                 ix = 14
                 if i < len(rows) - 1:
                     cv.create_line(ix, y + 12, ix, y + 26, fill=theme.LINE, width=2)
-                run_row = state == 'partial' or (use and cur is not None and stage == use[cur][0] and running)
+                run_row = state in ('partial', 'running') or (use and cur is not None and stage == use[cur][0] and running)
                 if state == 'done':
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, fill=theme.OK, outline='')
                     cv.create_line(ix - 5, y, ix - 1, y + 4, ix + 6, y - 4, fill='white', width=2.5, capstyle='round')
