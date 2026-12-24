@@ -505,7 +505,9 @@ folder, or "Open a file..." for one `.mrc`): the grid map (`full.mrc`) and the l
 montage per lamella) stitched as SerialEM shows them, without IMOD. With the navigator (`.nav`) in that folder,
 each tilt series is a circle where it was taken (from PACEtomo's `*_tgts.txt`, else from the least tilted image
 of its `.mdoc`): green = the project has a tomogram of it, yellow = not yet. Click a circle or a name in the list
-to find it; double-click (or "Open in Tomograms") opens its tomogram in the Tomograms tab. Mouse wheel zooms, drag
+to find it; double-click (or "View tomogram") opens its tomogram in a window of its own (the map stays). The
+other way round, "Show on map" in a tomogram's window opens a map window on the finest map its tilt series lies on
+(its lamella or grid-square map), with it in the middle. Mouse wheel zooms, drag
 moves, "Save PNG..." writes what is shown (with the circles when "Tilt series" is ticked), e.g. for a figure.
 "Fit to map" (on by default): on some maps the picture is a little off from the stage (seen: up to about 0.6 um),
 so all circles sit off their real place by the same amount. PACEtomo saves a picture of each target
@@ -516,11 +518,12 @@ too coarse to compare). Untick it to see the stage positions.
 Maps of single pictures that the navigator knows (e.g. `maps.mrc`: one Search picture per grid square, for cells
 spread on the squares) are listed too, slice by slice; PACEtomo's own target and View pictures are not listed.
 "View pictures" (off by default): cells are hard to see on a Search picture, but PACEtomo also takes a View picture
-of each area (`TS_N_tgt_001_view.mrc`, about 10 times finer). Tick it and every navigator picture with much finer
-pixels than the map shown (2 to 50 times) is laid on the map where the navigator puts it (within about 0.5 um),
+of each area (`TS_N_tgt_001_view.mrc`, about 10 times finer). Tick it and every navigator picture with pixels as
+fine as the map shown or finer (up to 50 times) is laid on the map where the navigator puts it (within about 0.5 um),
 outlined in blue, its contrast matched to the map; on the grid map the Search pictures are laid too. They are read
 when the box is ticked (about 1 to 3 s per map the first time) and the line under the list says how many; a lamella
-map, itself made of View pictures, gets none.
+map (at View magnification itself) gets the View picture of each of its areas, as the lamella was just before
+the tilt series.
 The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
 
 Only want to look, without the tools (another lab, a laptop)? "Viewer only" in the Setup window

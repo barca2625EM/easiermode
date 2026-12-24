@@ -13,10 +13,12 @@ the map with the map's navigator item (.nav in the same folder). "Fit to map" (o
 by the same small amount when PACEtomo's target pictures (*_tgt_NNN.mrc) show the map picture is off from the stage
 (mapfit.py); the line under the list says by how much, or why they were not moved. Click a marker or a name in the
 list to select it;
-double-click (or "Open in Tomograms") opens its tomogram, when the project has one.
+double-click (or "View tomogram") opens its tomogram in a window of its own, when the project has one. A tomogram's
+window has "Show on map": a map window opens on the finest map the tilt series lies on, with it in the middle.
 
-"View pictures" (off by default): the pictures in the navigator with much finer pixels than the map (e.g. PACEtomo's
-View picture of each area, TS_N_tgt_001_view.mrc, on a Search picture of a grid square, where cells are hard to see)
+"View pictures" (off by default): the pictures in the navigator with pixels as fine as the map's or finer (e.g.
+PACEtomo's View picture of each area, TS_N_tgt_001_view.mrc, on a Search picture of a grid square, where cells are hard
+to see, or on a lamella map, as the lamella was just before its tilt series)
 are laid on the map where the navigator puts them (within about 0.5 um), outlined in blue. They are read only when
 the box is ticked, once per map.
 
@@ -59,10 +61,11 @@ def match(ts, names):
 
 
 def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None, bg='white',
-          close=None):
+          close=None, goto_ts=None):
     """The viewer in frame parent. on_ts(ts): open that tilt series' tomogram (True if it did); have(): the tilt
     series names the project has tomograms of (green markers). close: a Close button calls it (a window).
-    Returns open_path(path): show a folder or a .mrc file (looks at once)."""
+    goto_ts: open on the map this tilt series lies on, with it selected.
+    Returns open_path(path, ts=None): show a folder or a .mrc file (looks at once); ts: and go to that tilt series."""
     import numpy as np
     from PIL import Image, ImageDraw
     GRAY = '#6B7A90'
@@ -129,7 +132,7 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
     tk.Label(side, textvariable=lab, font=(FAM, 10, 'bold'), bg=bg).pack(anchor='w')
     lst = tk.Listbox(side, width=22, height=18, exportselection=False, activestyle='none')
     lst.pack(fill='y', expand=True, pady=(2, 4))
-    opn = ttk.Button(side, text='Open in Tomograms', command=lambda: open_pick())
+    opn = ttk.Button(side, text='View tomogram', command=lambda: open_pick())
     opn.pack(fill='x')
     if on_ts is None:
         opn.state(['disabled'])
@@ -169,8 +172,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         cv.create_text(max(cv.winfo_width(), VIEW_W) // 2, max(cv.winfo_height(), VIEW_H) // 2, text=text,
                        fill='white', font=(FAM, 12), width=VIEW_W - 80)
 
-    def open_path(path):
+    def open_path(path, ts=None):
         path = os.path.abspath(os.path.expanduser(path)) if path else ''
+        st['goto_ts'] = ts
         fvar.set(path)
         scan()
 
@@ -192,10 +196,16 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
                 except Exception:
                     st['navs'][d] = ({}, {})
             found = mv.maps(d, st['navs'][d][0]) if d else []      # with single-picture maps the navigator has
-            root.after(0, scanned, d, found)
+            loc = None
+            if st.get('goto_ts'):                         # the finest map the wanted tilt series lies on
+                try:
+                    loc = mv.where(d, st['goto_ts'], st['navs'][d][0], st['navs'][d][1], found)
+                except Exception:
+                    loc = None
+            root.after(0, scanned, d, found, loc)
         threading.Thread(target=job, daemon=True).start()
 
-    def scanned(d, found):
+    def scanned(d, found, loc=None):
         if not alive():
             return
         st['folder'] = d
@@ -221,6 +231,12 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         nav = st['navs'].get(d, ({}, {}))[0]
         known = [j for j, (p, _) in enumerate(found) if any(k[0] == os.path.basename(p) for k in nav)]
         i = [p for p, _ in found].index(want) if want in [p for p, _ in found] else (known or [0])[0]
+        if loc and loc[0] in [p for p, _ in found]:
+            i = [p for p, _ in found].index(loc[0])
+            st['goto_sec'] = loc[1]
+        elif st.get('goto_ts'):
+            info.set('%s: not on a map of the navigator here' % st['goto_ts'])
+            st['goto_ts'] = None
         mbox.current(i)                                   # first a map the navigator knows (with tilt series)
         pick()
 
@@ -235,7 +251,8 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         kind, secs = mv.sections(p)
         slab.set('Montage' if kind == 'montage' else 'Slice')
         sbox['values'] = [str(s + 1) for s in secs]
-        svar.set(sbox['values'][0])
+        g = st.pop('goto_sec', None)
+        svar.set(str(g + 1) if g is not None and str(g + 1) in sbox['values'] else sbox['values'][0])
         load()
     mbox.bind('<<ComboboxSelected>>', pick)
     sbox.bind('<<ComboboxSelected>>', lambda e: load())
@@ -294,6 +311,9 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         info.set('%d x %d px shown (binned %d)%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else ''))
         set_marks(marks)
         st['lays_now'] = None
+        ts = st.pop('goto_ts', None)
+        if ts and ts in [t for t, _, _ in marks]:
+            select(ts, centre=True)
         redraw()
         start_fit(gen, p, sec, img, b, marks)
         start_views(gen)
@@ -773,18 +793,19 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
     message('Give the folder where SerialEM wrote the maps (the raw dataset folder), then "Look"; or '
             '"Open a file..." for one map or image.')
     if folder:
-        parent.after(100, lambda: open_path(folder))
+        parent.after(100, lambda: open_path(folder, goto_ts))
     return open_path
 
 
-def open_window(root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None):
-    """The viewer in a window of its own (easiermode maps)."""
+def open_window(root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None, ts=None):
+    """The viewer in a window of its own (easiermode maps; "Show on map" of a tomogram: ts, on its map)."""
     top = tk.Toplevel(root)
-    top.title('Maps (SerialEM)')
+    top.title('Maps (SerialEM)' + (': %s' % ts if ts else ''))
     top.configure(bg='white')
     box = tk.Frame(top, bg='white')
     box.pack(fill='both', expand=True, padx=10, pady=10)
-    build(box, root, tk, ttk, filedialog, messagebox, FAM, folder, on_ts=on_ts, have=have, close=top.destroy)
+    build(box, root, tk, ttk, filedialog, messagebox, FAM, folder, on_ts=on_ts, have=have, close=top.destroy,
+          goto_ts=ts)
     top.bind('<Escape>', lambda e: top.destroy())
     return top
 

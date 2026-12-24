@@ -86,7 +86,8 @@ def main(folder=None):
     from . import map_gui, mapview
     maps_show = map_gui.build_tab(root, nb, tk, ttk, filedialog, messagebox, fam,
                                   src=lambda: map_gui.project_src(work.get().strip() or show.src()),
-                                  on_ts=lambda ts: show.open_ts(ts), have=lambda: show.names())
+                                  on_ts=lambda ts: show.open_ts(ts, show_tab=False),
+                                  have=lambda: show.names())
     show = tomo_gui.build(root, nb, tk, ttk, messagebox, filedialog, page, card, fam, work)
 
     def goto_maps(path):

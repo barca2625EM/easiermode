@@ -23,7 +23,8 @@ import re
 KEYS = ('AlignedPieceCoordsVS', 'AlignedPieceCoords', 'PieceCoordinates')
 PACE_PICTURE = re.compile(r'_tgt_\d+(_view)?\.mrc$')     # PACEtomo's target and View pictures: not maps to list
 PACE_TARGET = re.compile(r'_tgt_\d+\.mrc$')               # PACEtomo's target pictures (Record): not laid on maps
-FINER = (2.0, 50.0)       # laid on a map: navigator maps with pixels this many times finer than the map's
+FINER = (0.8, 50.0)       # laid on a map: navigator maps with pixels as fine as the map's or up to 50 times finer
+                          # (a View picture on a lamella map at View magnification: taken just before the tilt series)
 
 
 def read_mdoc(path):
@@ -444,6 +445,31 @@ def targets(folder):
         except (OSError, ValueError, KeyError):
             continue
     return out
+
+
+def where(folder, ts, nav=None, tgts=None, found=None):
+    """(map file, montage number) of the finest map of folder that tilt series ts lies on (its lamella map rather
+    than the grid map), or None. found: maps(folder, nav) when already listed."""
+    nav = nav_maps(folder) if nav is None else nav
+    tgts = targets(folder) if tgts is None else tgts
+    if ts not in tgts:
+        return None
+    sx, sy = tgts[ts]
+    files = set(os.path.basename(p) for p, _ in (found if found is not None else maps(folder, nav)))
+    best = None
+    for (name, n), it in nav.items():
+        if name not in files:
+            continue
+        p = os.path.join(folder, name)
+        try:
+            frm = frame(p, n)
+            mx, my = stage_to_map(it, sx, sy)
+            k = _scale(it)
+        except Exception:
+            continue
+        if frm[0] <= mx < frm[0] + frm[2] and frm[1] <= my < frm[1] + frm[3] and (best is None or k > best[0]):
+            best = (k, p, n)
+    return (best[1], best[2]) if best else None
 
 
 def on_map(mrc, n, folder=None, nav=None, tgts=None, b=1):

@@ -110,10 +110,22 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         map_gui.open_window(root, tk, ttk, filedialog, messagebox, FAM, where, on_ts=open_ts,
                             have=lambda: [t for t, _ in st['items']])
 
-    def open_ts(ts):
-        """Show this tab and the large view of tilt series ts; False if the open project has no tomogram of it."""
+    def show_on_map(ts):
+        """A map window on the finest map tilt series ts lies on (its lamella or grid-square map), ts in the middle."""
+        where = project_src()
+        if not where or not os.path.isdir(where):
+            messagebox.showinfo('Show on map', 'The raw dataset folder of this project (project.src of '
+                                'easiermode.yaml) cannot be found from here, so its maps cannot be shown.')
+            return
+        from . import map_gui
+        map_gui.open_window(root, tk, ttk, filedialog, messagebox, FAM, where,
+                            on_ts=lambda t: open_ts(t, show_tab=False), have=names, ts=ts)
+
+    def open_ts(ts, show_tab=True):
+        """The large view (a window) of tilt series ts; False if the open project has no tomogram of it.
+        show_tab: also switch to this tab (the Maps tab's "View tomogram" stays where it is)."""
         for t in nb.tabs():
-            if nb.tab(t, 'text') == 'Tomograms':
+            if show_tab and nb.tab(t, 'text') == 'Tomograms':
                 nb.select(t)
         if not st['items']:
             if not wvar.get().strip() and work_var.get().strip():
@@ -372,6 +384,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         tk.Label(hdr, text=ts, font=(FAM, 12, 'bold'), bg='white').pack(side='left')
         tk.Label(hdr, text='  ' + tv.metric_text(st['metrics'].get(ts)), font=SMALL, fg=GRAY, bg='white').pack(
             side='left')
+        ttk.Button(hdr, text='Show on map', command=lambda: show_on_map(ts)).pack(side='right', padx=(6, 0))
         keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
         ttk.Checkbutton(hdr, text='keep', variable=keep, command=lambda: set_keep(ts, keep.get())).pack(
             side='right')

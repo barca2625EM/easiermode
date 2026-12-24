@@ -1280,7 +1280,8 @@ def main(work=None):
     from . import map_gui, projects_gui, tomo_gui
     maps_show = map_gui.build_tab(root, nb, tk, ttk, filedialog, messagebox, FAM,
                                   src=lambda: map_gui.project_src(var['work'].get().strip()),
-                                  on_ts=lambda ts: tomo_show.open_ts(ts), have=lambda: tomo_show.names())
+                                  on_ts=lambda ts: tomo_show.open_ts(ts, show_tab=False),
+                                  have=lambda: tomo_show.names())
     tomo_show = tomo_gui.build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, var['work'])
 
     def goto_maps(path):
