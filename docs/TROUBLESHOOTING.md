@@ -208,7 +208,7 @@ Everything easiermode starts runs in the right env. When you call a tool yoursel
   `PATH=<tools>/envs/easymode/bin:$PATH easymode segment ...`. Do not `export` it into the terminal: `python`,
   `pip` and `which` then come from the easymode env (`ModuleNotFoundError: No module named 'easiermode'`).
   Better: let `easiermode post` do the segmentation.
-- Picking from the masks: `easymode pick <feature> --data segmented --output coordinates/<feature> --spacing <A>
+- Picking from the masks: `easymode pick <feature> --data segmented (or segmented_<method>) --output coordinates/<feature> --spacing <A>
   --size <A^3>` (options also: `--threshold` default 128 on 0-255, `--binning`, `--filament`, `--twist`,
   `--centroid`, `--min_particles`). It writes one `<ts>_10.00Apx__<feature>_coords.star` per tomogram and prints
   `found N particles in total`. Start values for a small, densely packed complex (about 15 nm): `--spacing 100 --size 300000`, scaled from

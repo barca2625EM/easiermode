@@ -94,8 +94,8 @@ denoise:                      # after recon (also: easiermode post); GPU, about 
 segment:                      # after denoise; GPU, about 1-3 min per tomogram per feature
   enabled: {sg_on}              # true = easiermode recon --apply also segments; easiermode init --segment
   features: [{sg_features}]        # any of: easymode list (e.g. membrane, ribosome, microtubule, mitochondrion, actin)
-  input: raw                  # raw (warp_tiltseries/reconstruction) | denoised (denoise.output)
-  output: {sg_out}           # segmented = <work>/segmented/ (default); easiermode init --segment-out
+  input: raw                  # raw (not denoised) | a denoise method (e.g. cryocare_icecream) | denoised (the first)
+  output: {sg_out}           # segmented = <work>/segmented/ for raw, segmented_<method>/ for a method (default)
   tta: 2                      # test-time augmentation 1-16 (higher = slower, smoother)
   overwrite: false
 
@@ -222,13 +222,16 @@ ADVANCED = [
     ('compute.gpus', '', 'GPUs', 'empty = all; e.g. 0,1', 'gpus'),
 ]
 ADVANCED_KEYS = [a[0] for a in ADVANCED]
+# also settable with --set, but shown elsewhere in the GUI (not in the Advanced card)
+SET_ONLY = [('segment.input', 'raw', 'Segment on', 'raw or a denoise method',
+             'choice:raw:denoised:n2n:ddw:iso:cryocare:icecream:cryocare_icecream')]
 
 
 def advanced_value(key, text):
     """(YAML value text, '' ) for --set KEY=TEXT, or (None, problem). Empty text -> 'null'."""
-    spec = dict((a[0], a) for a in ADVANCED).get(key)
+    spec = dict((a[0], a) for a in ADVANCED + SET_ONLY).get(key)
     if spec is None:
-        return None, 'unknown setting %s (known: %s)' % (key, ', '.join(ADVANCED_KEYS))
+        return None, 'unknown setting %s (known: %s)' % (key, ', '.join(ADVANCED_KEYS + [a[0] for a in SET_ONLY]))
     kind = spec[4].split(':')
     t = str(text).strip()
     if t == '' or t.lower() == 'null':

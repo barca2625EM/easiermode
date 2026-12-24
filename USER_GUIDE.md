@@ -473,7 +473,8 @@ easiermode status --config $P
 ```
 - tomograms: `<work>/warp_tiltseries/reconstruction/*_10.00Apx.mrc`
 - validation report: `<work>/validation/report.html`; good tilt series: `<work>/validation/pass_list.txt`
-- denoised: `<work>/denoised_<method>/`; segmentations: `<work>/segmented/` (or your output folders)
+- denoised: `<work>/denoised_<method>/`; segmentations: `<work>/segmented/` of the raw tomograms,
+  `<work>/segmented_<method>/` of a denoise method's tomograms (or your output folders)
 
 Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
 The Projects tab of `easiermode gui` (it opens there) lists the projects you worked on, newest first, with the
@@ -658,7 +659,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). A lamella lies tilted by its pretilt and needs extra room unless `--set recon.pretilt=auto` (below): check an XZ slice |
 | `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) or several with commas (`--denoise icecream,cryocare_icecream`: one after the other, each into its own `denoised_<method>/`; segment with input denoised uses the first) or `cryocare_icecream` (cryoCARE first, then IceCream trained on the cryoCARE-denoised halves: the cleanest, highest-contrast membranes, good to see and segment, but it removes the most real signal, so measure on `cryocare`; it also writes the cryoCARE-only tomograms to `denoised_cryocare/`, to compare and to use them if IceCream on top is not better (`denoise.cryocare_full: false` skips them); needs both envs; cost of both, plus about 5 min per tomogram for cryoCARE on each half) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
-| `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction |
+| `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction; on the raw tomograms, or with `--set segment.input=<method>` (gui: "Segment on the tomograms of") on those of one denoise method, into `segmented_<method>/` |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
 | `--gain <file>` | found automatically | the gain reference, if the automatic choice is wrong |
 | `--set <section.key>=<value>` | - | an Advanced setting (below); give it once per setting, e.g. `--set recon.pretilt=auto --set recon.m_grid=3x3x20` |
@@ -699,7 +700,7 @@ easiermode status --config <working folder>/easiermode.yaml
 | `cryocare/` | with `--denoise cryocare`: the trained model (`model/cryocare.tar.gz`, reused by later runs), its settings and logs |
 | `cryocare_halves/`, `icecream_cc/` | with `--denoise cryocare_icecream`: the cryoCARE-denoised half tomograms (twice the size of the tomograms; delete when the project is done) and the IceCream model trained on them |
 | `icecream/` | with `--denoise icecream`: the trained model (`model/`, checkpoints every 5000 iterations), tilt angles (`angles/*.tlt`), settings and logs |
-| `segmented/` | segmentations (with `--segment`) |
+| `segmented/`, `segmented_<method>/` | segmentations (with `--segment`) of the raw / of the `<method>`-denoised tomograms |
 | `validation/report.html` | a report per tilt series; `validation/pass_list.txt` lists the ones that passed every check |
 | `easiermode_recon_<time>.log` | the full log of each run |
 
@@ -733,7 +734,9 @@ own `denoised_<method>/`; several with commas, e.g. `--method icecream,cryocare_
 other in that order, and a method that fails does not stop the next; in the gui tick several boxes, the numbers
 show the order), a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or segmentation
 (`--segment`; `--features membrane,mitochondrion` segments several features in one run, `--segment-input
-raw|denoised` picks the tomograms; both override easiermode.yaml for this run only). On an HPC cluster:
+raw|<method>` picks the tomograms: raw, or those of one denoise method such as `cryocare_icecream` (`denoised` =
+the first method); the result goes to `segmented/` for raw and `segmented_<method>/` otherwise, so they do not
+overwrite each other; both override easiermode.yaml for this run only). On an HPC cluster:
 `easiermode sbatch post --config <working folder>/easiermode.yaml --apply` writes the job script to submit.
 
 ### 8f. Cleaning up (free disk space)

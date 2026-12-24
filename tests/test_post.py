@@ -39,7 +39,7 @@ def test_commands(tmp_path):
                  "--output denoised_ddw --method ddw --tta 4 --gpu 0,1")
     g = post.segment_command(p, [0])
     assert g.startswith('easymode segment membrane ribosome --data ')
-    assert "'denoised_ddw/*_10.00Apx.mrc' --output segmented --tta 2 --gpu 0" in g
+    assert "'denoised_ddw/*_10.00Apx.mrc' --output segmented_ddw --tta 2 --gpu 0" in g
     assert '--overwrite' not in d + g
 
 
@@ -84,7 +84,7 @@ def test_post_segment_on_missing_denoised(tmp_path, capsys, monkeypatch):
     rec.mkdir(parents=True)
     (rec / 'TS_1_10.00Apx.mrc').write_text('')
     assert post.run_post(cfg) == 1
-    assert 'segment.input is denoised but denoise is off' in capsys.readouterr().out
+    assert 'segment on iso: denoised_iso/ has no tomograms' in capsys.readouterr().out
 
 
 def test_method_list():

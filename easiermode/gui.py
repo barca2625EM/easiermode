@@ -65,6 +65,28 @@ DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str
             'missalignment': 'off', 'denoise': 'off', 'segment': False, 'features': 'membrane', 'tools_root': ''}
 DEFAULTS.update({'adv:' + a[0]: a[1] for a in cfgmod.ADVANCED})   # the Advanced card (easiermode run --set)
 DEFAULTS['adv_loaded'] = ''        # advanced keys the loaded project had set to a non-default value
+DEFAULTS.update({'seg_input': 'raw', 'seg_input_loaded': ''})   # segment.input: raw or a denoise method
+
+
+def without_doubles(methods):
+    """cryocare_icecream also makes the cryoCARE-only tomograms (denoised_cryocare/): cryocare is then left out."""
+    ms = list(methods)
+    return [m for m in ms if m != 'cryocare'] if 'cryocare_icecream' in ms else ms
+
+
+def seg_choices(methods):
+    """What "Segment on" offers: raw and the methods ticked under Denoise (cryocare_icecream also writes
+    denoised_cryocare/, so cryocare comes with it)."""
+    out = ['raw'] + list(methods)
+    if 'cryocare_icecream' in out and 'cryocare' not in out:
+        out.insert(out.index('cryocare_icecream') + 1, 'cryocare')
+    return out
+
+
+def seg_folder(choice, methods=()):
+    """The output folder easiermode uses for a "Segment on" choice."""
+    m = (list(methods) or ['?'])[0] if choice == 'denoised' else choice
+    return 'segmented/' if choice in ('', 'raw') else 'segmented_%s/' % m
 AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode status at most every 2 min (it lists folders)
 
 # WarpTools / AreTomo3 progress counters ('30/5530, 03:35:41 remaining', '110/110, 3 failed, 00:00 remaining',
@@ -188,6 +210,9 @@ def check(v):
             bad.append('Advanced: ' + why)
     if v['segment'] and not re.sub(r'[\s,]', '', v['features']):
         bad.append('segmentation: name at least one feature (e.g. membrane)')
+    si = v.get('seg_input') or 'raw'
+    if v['segment'] and si not in ('raw', 'denoised') and si not in seg_choices(method_text(v['denoise'])):
+        bad.append('segmentation: "Segment on %s": tick %s under Denoise (or segment the raw tomograms)' % (si, si))
     return bad
 
 
@@ -213,6 +238,9 @@ def commands(v):
     a += ['--missalignment', v['missalignment'], '--denoise', ','.join(method_text(v['denoise'])) or 'off']
     feats = ','.join(split_features(v['features']))
     a += ['--segment', feats if v['segment'] else 'off']
+    si, was = v.get('seg_input') or 'raw', v.get('seg_input_loaded') or 'raw'
+    if v['segment'] and (si != 'raw' or was != 'raw'):
+        a += ['--set', q('segment.input=%s' % si)]
     loaded = set(filter(None, str(v.get('adv_loaded', '')).split(',')))
     for key, default, _, _, _ in cfgmod.ADVANCED:      # only what differs from the default (or was set before)
         val = str(v.get('adv:' + key, default)).strip()
@@ -252,6 +280,7 @@ def from_config(path):
     v['segment'] = bool(s.get('enabled'))
     feats = s.get('features') or ['membrane']
     v['features'] = ','.join(map(str, feats)) if isinstance(feats, (list, tuple)) else str(feats)
+    v['seg_input'] = v['seg_input_loaded'] = str(s.get('input') or 'raw').strip().lower()
     loaded = []
     for key, default, _, _, _ in cfgmod.ADVANCED:
         sec, k = key.split('.', 1)
@@ -305,6 +334,9 @@ def post_check(work, p):
         bad.append('denoise: tick at least one method')
     if p['p_segment'] and not split_features(p['p_features']):
         bad.append('segmentation: tick at least one feature')
+    si = p.get('p_seg_input') or 'denoised'
+    if p['p_segment'] and si not in ('raw', 'denoised') and si not in seg_choices(method_text(p['p_method'])):
+        bad.append('segmentation: "Segment on %s": tick %s under Denoise (or segment the raw tomograms)' % (si, si))
     bad += ['segmentation: %r is not an easymode feature name' % f for f in split_features(p['p_features'])
             if not re.match(r'^[a-z0-9_]+$', f)]
     if p['p_which'] == 'best':
@@ -518,6 +550,33 @@ def main(work=None):
         from_text()
         return box
 
+    def seg_on_row(parent, choice_var, get_methods):
+        """'Segment on the tomograms of: [raw | a denoise method]  -> segmented_<method>/'."""
+        row = ttk.Frame(parent)
+        ttk.Label(row, text='Segment on the tomograms of').pack(side='left')
+        cb = ttk.Combobox(row, textvariable=choice_var, state='readonly', width=20)
+        hint = ttk.Label(row, text='', style='Hint.TLabel')
+
+        def refresh(*a):
+            ms = get_methods()
+            if choice_var.get() not in seg_choices(ms):     # 'denoised' (= the first method) or a method unticked
+                choice_var.set(ms[0] if ms and choice_var.get() == 'denoised' else 'raw')
+                return                                      # the trace calls refresh again
+            cb.config(values=seg_choices(ms))
+            hint.config(text='-> %s  (raw = not denoised; each choice has its own folder)'
+                        % seg_folder(choice_var.get(), ms))
+        cb.config(postcommand=refresh)
+        cb.pack(side='left', padx=6)
+        hint.pack(side='left')
+        choice_var.trace_add('write', refresh)
+        busy = [False]
+
+        def later(*a):                  # the ticked methods changed: after the picker has updated its text
+            if not busy[0]:
+                busy[0] = True
+                row.after_idle(lambda: (busy.__setitem__(0, False), refresh()))
+        return row, later
+
     def method_picker(parent, text_var, allow_off=True):
         """Check boxes for the denoise methods (several at once), kept in text_var as 'a,b' in the order they were
         ticked ('off' when none and allow_off); several run one after the other, in that order."""
@@ -528,6 +587,10 @@ def main(work=None):
         busy = [False]
 
         def show(ms):
+            dup = 'cryocare_icecream' in ms             # it makes denoised_cryocare/ too: cryocare is greyed out
+            cbw['cryocare'].state(['disabled'] if dup else ['!disabled'])
+            helpw['cryocare'].config(text='made by cryocare_icecream too (denoised_cryocare/)' if dup
+                                     else DENOISE_HELP['cryocare'])
             for m in DENOISE_ORDER:
                 num[m].config(text='%d.' % (ms.index(m) + 1) if m in ms and len(ms) > 1 else '')
             order_lab.config(text='no denoising' if not ms else 'output: denoised_%s/' % ms[0] if len(ms) == 1 else
@@ -540,6 +603,8 @@ def main(work=None):
             ms = [x for x in method_text(text_var.get()) if on[x].get()]
             if on[m].get() and m not in ms:
                 ms.append(m)
+            ms = without_doubles(ms)
+            on['cryocare'].set('cryocare' in ms)
             busy[0] = True
             text_var.set(','.join(ms) or ('off' if allow_off else ''))
             busy[0] = False
@@ -549,14 +614,21 @@ def main(work=None):
             if busy[0]:
                 return
             ms = method_text(text_var.get())
+            if without_doubles(ms) != ms:               # e.g. a project that had both: keep cryocare_icecream
+                ms = without_doubles(ms)
+                busy[0] = True
+                text_var.set(','.join(ms))
+                busy[0] = False
             for m in DENOISE_ORDER:
                 on[m].set(m in ms)
             show(ms)
+        cbw, helpw = {}, {}
         for i, m in enumerate(DENOISE_ORDER):
-            ttk.Checkbutton(box, text=m, variable=on[m], command=lambda m=m: ticked(m)).grid(row=i, column=0,
-                                                                                            sticky='w')
+            cbw[m] = ttk.Checkbutton(box, text=m, variable=on[m], command=lambda m=m: ticked(m))
+            cbw[m].grid(row=i, column=0, sticky='w')
             num[m].grid(row=i, column=1, sticky='w')
-            ttk.Label(box, text=DENOISE_HELP[m], style='Hint.TLabel').grid(row=i, column=2, sticky='w', padx=(4, 0))
+            helpw[m] = ttk.Label(box, text=DENOISE_HELP[m], style='Hint.TLabel')
+            helpw[m].grid(row=i, column=2, sticky='w', padx=(4, 0))
         order_lab.grid(row=len(DENOISE_ORDER), column=0, columnspan=3, sticky='w', pady=(2, 0))
         text_var.trace_add('write', from_text)
         from_text()
@@ -809,6 +881,9 @@ def main(work=None):
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
         row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
     feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
+    seg_row, seg_later = seg_on_row(cp, var['seg_input'], lambda: method_text(var['denoise'].get()))
+    seg_row.grid(row=5, column=1, columnspan=3, sticky='w', pady=(4, 0))
+    var['denoise'].trace_add('write', seg_later)
     _, cv = card(pbody, 'Advanced', folded=True)
     ttk.Label(cv, text='Change only if you know why; the defaults are the tested ones. Saved in the project\'s '
                        'easiermode.yaml (easiermode run --set); a change redoes the steps it needs.',
@@ -1023,12 +1098,10 @@ def main(work=None):
     _, cs = card(qbody, 'Segment')
     srow = ttk.Frame(cs)
     srow.pack(fill='x')
-    ttk.Checkbutton(srow, text='Segment', variable=var['p_segment']).pack(side='left')
-    ttk.Label(srow, text='   on the').pack(side='left')
-    ttk.Radiobutton(srow, text='denoised (first method above)', value='denoised', variable=var['p_seg_input']).pack(
-        side='left', padx=4)
-    ttk.Radiobutton(srow, text='raw tomograms', value='raw', variable=var['p_seg_input']).pack(side='left')
-    ttk.Label(srow, text='   -> segmented/', style='Hint.TLabel').pack(side='left')
+    ttk.Checkbutton(srow, text='Segment', variable=var['p_segment']).pack(side='left', padx=(0, 12))
+    pseg_row, pseg_later = seg_on_row(srow, var['p_seg_input'], lambda: method_text(var['p_method'].get()))
+    pseg_row.pack(side='left')
+    var['p_method'].trace_add('write', pseg_later)
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
     qh, cr = card(qbody, 'Run', expand=True)
     (post_refresh, post_follow, qclock_start, qclock_feed,

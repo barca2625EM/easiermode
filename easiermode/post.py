@@ -13,7 +13,9 @@ right after a successful reconstruction; `easiermode post` runs them alone on ex
              -> <work>/denoised_<method>/
              Several methods (denoise.method: [icecream, cryocare_icecream] or --method icecream,iso): run one
              after the other, each into its own denoised_<method>/; segment (input: denoised) uses the first.
-  segment    GPU: easymode segment <features> on raw or denoised tomograms -> <work>/segmented/
+  segment    GPU: easymode segment <features> on the raw tomograms (segment.input: raw) -> <work>/segmented/, or on
+             the tomograms of one denoise method (segment.input: cryocare, ...; denoised = the first method)
+             -> <work>/segmented_<method>/, so segmentations of different inputs do not overwrite each other
 
 easymode skips tomograms that already have an output file (unless overwrite: true), so a stopped
 run can simply be started again. Both run in the easymode env only: the warp env must not be on
@@ -36,7 +38,7 @@ TRAINED = {'cryocare': cryocare, 'icecream': icecream}
 TRAINED_LABEL = {'cryocare': 'cryoCARE', 'icecream': 'IceCream'}
 TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
               'icecream': 'about 11.5 h on 1 GPU, about half on 2; once per project'}
-SEGMENT_INPUTS = ('raw', 'denoised')
+SEGMENT_INPUTS = ('raw', 'denoised') + DENOISE_METHODS
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
                     'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None,
                     'destripe': False, 'cryocare_full': True}
@@ -152,7 +154,12 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
         raise PostError('segment.enabled is true but segment.features is empty (e.g. [membrane, ribosome])')
     g['input'] = str(g['input']).strip().lower()
     if g['input'] not in SEGMENT_INPUTS:
-        raise PostError('segment.input is %r; use raw or denoised' % g['input'])
+        raise PostError('segment.input is %r; use raw, denoised (the first denoise method) or a denoise method: %s'
+                        % (g['input'], ', '.join(DENOISE_METHODS)))
+    # the denoise method whose tomograms are segmented (None = the raw tomograms)
+    g['source'] = None if g['input'] == 'raw' else d['methods'][0] if g['input'] == 'denoised' else g['input']
+    if g['source'] and str(g['output']).rstrip(os.sep) == SEGMENT_DEFAULTS['output']:
+        g['output'] = '%s_%s' % (SEGMENT_DEFAULTS['output'], g['source'])     # segmented_<method>/
     g['overwrite'] = _bool(g['overwrite'], 'segment.overwrite')
     g['tta'] = int(g['tta'])
     work = cfg['project']['work']
@@ -187,10 +194,26 @@ def denoise_command(p, gpus, pattern=None):
     return cmd + (' --overwrite' if d['overwrite'] else '')
 
 
+def existing_denoised(work, method):
+    """The newest denoised_<method>/ folder (denoised_<method>_2, _3 ... when the tomograms were remade)."""
+    base = 'denoised_%s' % method
+    last = base
+    for k in range(2, 1000):
+        if not os.path.isdir(os.path.join(work, '%s_%d' % (base, k))):
+            break
+        last = '%s_%d' % (base, k)
+    return last
+
+
 def segment_input_dir(p):
-    if p['segment']['input'] != 'denoised':
+    src = p['segment'].get('source')
+    if not src:
         return p['raw_dir']
-    return (p.get('seg_from') or p['denoise'])['output']
+    if p.get('seg_from') and p['seg_from']['method'] == src:
+        return p['seg_from']['output']
+    if p['denoise']['enabled'] and p['denoise']['method'] == src:
+        return p['denoise']['output']
+    return existing_denoised(p['work'], src)
 
 
 def segment_command(p, gpus, pattern=None):
@@ -223,12 +246,13 @@ def clean_env(drop_dirs):
 def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True, method=None, ts=None):
     """Print what the post stages will do. Returns (settings, problems, warnings). Several denoise methods: one
     plan per method, run one after the other (settings['multi'] lists them; the first validates, the last
-    segments, on the first method's output when segment.input is denoised)."""
+    segments, on the output of the method segment.input names, or the raw tomograms)."""
     try:
         p = post_settings(cfg, denoise, segment, method, ts)
     except (PostError, ValueError) as e:
         return None, [str(e)], []
     methods = p['denoise']['methods']
+    seg_src = p['segment'].get('source')
     if not p['denoise']['enabled'] or len(methods) == 1:
         return _plan_one(cfg, log, denoise, segment, after_recon, gpu_check, methods[0], ts)
     import copy
@@ -239,13 +263,15 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
         c = copy.deepcopy(cfg)
         c.setdefault('denoise', {})
         c['denoise'] = dict(c['denoise'] or {}, method=m, output=None)
+        c['segment'] = dict(c.get('segment') or {}, input=seg_src or 'raw')   # 'denoised' = the run's first method
         last = i == len(methods) - 1
         if i:
             log('')
             log('  -- then method %d of %d: %s --' % (i + 1, len(methods), m))
         q, pr, wa = _plan_one(c, log, denoise, segment if last else False, after_recon, gpu_check, m, ts,
-                              first=i == 0, seg_from=(parts[0]['denoise'] if parts else None) if last else None,
-                              seg_line=last)
+                              first=i == 0, seg_from=next((q['denoise'] for q in parts
+                                                           if q['denoise']['method'] == seg_src), None) if last else None,
+                              seg_line=last, made=methods)
         for x in pr:                            # the same problem for every method (no GPU ...): said once
             if x not in seen:
                 seen.add(x)
@@ -263,7 +289,7 @@ def plan(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True
 
 
 def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check=True, method=None, ts=None,
-              first=True, seg_from=None, seg_line=True):
+              first=True, seg_from=None, seg_line=True, made=None):
     """plan() for one denoise method. first: also validate; seg_from: the denoise settings whose output the
     segment step uses (several methods: the first one's)."""
     problems, warnings = [], []
@@ -310,10 +336,14 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         if miss:
             problems.append('no tomogram for: %s' % ', '.join(miss))
     g = p['segment']
-    if g['enabled'] and g['input'] == 'denoised' and not p['denoise']['enabled'] and not seg_from \
-            and _count(work, p['denoise']['output'], p['patterns']) == 0:
-        problems.append('segment.input is denoised but denoise is off and %s/ is empty; turn denoise on or '
-                        'use segment.input: raw' % p['denoise']['output'])
+    made_now = set(made or p['denoise']['methods']) if p['denoise']['enabled'] else set()
+    if chain.METHOD in made_now and p['denoise'].get('cryocare_full', True):
+        made_now.add('cryocare')                # cryocare_icecream also writes denoised_cryocare/
+    if g['enabled'] and g['source'] and g['source'] not in made_now \
+            and _count(work, existing_denoised(work, g['source']), p['patterns']) == 0:
+        problems.append('segment on %s: %s/ has no tomograms and this run does not denoise with %s; tick %s under '
+                        'denoise, or segment the raw tomograms' % (g['source'], existing_denoised(work, g['source']),
+                                                                  g['source'], g['source']))
     gpus = p['gpu_list'] or [0]
     if first:
         log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
@@ -390,9 +420,8 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
     if g['enabled']:
         for x in p['patterns']:
             log('    [segment   RUN ] %s' % segment_command(p, gpus, x))
-        log('                     features %s on %s tomograms, output %s/' % (
-            ', '.join(g['features']), g['input'] if not seg_from or g['input'] != 'denoised' else
-            'denoised (%s, the first method)' % seg_from['method'], g['output']))
+        log('                     features %s on the %s tomograms, output %s/' % (
+            ', '.join(g['features']), 'raw' if not g['source'] else '%s-denoised' % g['source'], g['output']))
     elif seg_line:
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
@@ -423,10 +452,10 @@ def run_stages(cfg, p, log_path):
     for i, q in enumerate(parts):
         _say_file(log_path, '\n==== denoise method %d of %d: %s (then: %s) ====' % (
             i + 1, len(parts), names[i], ', '.join(names[i + 1:]) or 'nothing'))
-        if i == len(parts) - 1 and q['segment']['enabled'] and q['segment']['input'] == 'denoised' \
-                and names[0] in failed:
+        src = q['segment'].get('source')
+        if i == len(parts) - 1 and q['segment']['enabled'] and src in failed:
             q['segment'] = dict(q['segment'], enabled=False)
-            _say_file(log_path, 'segment left out: the first method (%s), whose output it uses, failed' % names[0])
+            _say_file(log_path, 'segment left out: %s, whose output it uses, failed' % src)
         rc = _run_one(cfg, q, log_path)
         if rc == 130:
             _say_file(log_path, 'STOPPED: methods not run: %s' % (', '.join(names[i + 1:]) or 'none'))

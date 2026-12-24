@@ -424,8 +424,10 @@ def build_parser():
     s.add_argument('--features', default=None,
                    help='easymode features to segment in this run, comma separated (e.g. membrane,ribosome,actin); '
                         'default: segment.features of easiermode.yaml (not changed)')
-    s.add_argument('--segment-input', dest='segment_input', choices=['raw', 'denoised'], default=None,
-                   help='segment the raw or the denoised tomograms in this run (default: segment.input)')
+    s.add_argument('--segment-input', dest='segment_input', default=None,
+                   choices=['raw', 'denoised', 'n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'],
+                   help='segment in this run the raw tomograms, or those of one denoise method (denoised = the first '
+                        'method); output segmented/ for raw, segmented_<method>/ otherwise (default: segment.input)')
     s.add_argument('--apply', action='store_true', help='actually run the switched-on stages')
     s.set_defaults(func=cmd_post)
 
