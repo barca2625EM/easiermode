@@ -14,12 +14,12 @@ RAW = os.path.join('warp_tiltseries', 'reconstruction')
 
 def _vol(seed=0):
     rng = np.random.default_rng(seed)
-    nz, ny, nx = 40, 300, 200
+    nz, ny, nx = 40, 300, 600
     y = np.arange(ny)
     bands = 2.0 * np.sin(2 * np.pi * y / 150.0)                       # 150 px bands, same in every Z and X
     v = (rng.normal(0, 1, (nz, ny, nx)) + bands[None, :, None]).astype(np.float32)
-    v[:, 100:103, :80] += 8.0                                         # a horizontal membrane over part of X
-    v[:, :, 150:152] += 8.0                                           # a vertical one
+    v[:, 100:103, 250:330] += 8.0                                     # a horizontal membrane over part of X
+    v[:, :, 450:452] += 8.0                                           # a vertical one
     return v, bands
 
 
@@ -37,11 +37,34 @@ def test_bands_go_structures_stay(tmp_path):
     with mrcfile.open(dst) as m:
         out = m.data.copy()
         assert abs(float(m.voxel_size.x) - 10.0) < 1e-3 and out.dtype == np.float32
-    row = out[:, :, 30:140].mean((0, 2))                               # away from both membranes
-    assert np.std(row[110:]) < 0.15 and np.std(v[:, 110:, 30:140].mean((0, 2))) > 1.0
-    assert out[:, 100:103, :80].mean() - out[:, 90:97, :80].mean() > 7.0   # horizontal membrane kept
-    assert out[:, :, 150:152].mean() - out[:, :, 160:170].mean() > 7.0     # vertical membrane kept
+    row = out[:, 20:280, 30:200].mean((0, 2))                          # away from both membranes and the Y ends
+    assert np.std(row) < 0.15 and np.std(v[:, 20:280, 30:200].mean((0, 2))) > 1.0
+    assert out[:, 100:103, 250:330].mean() - out[:, 90:97, 250:330].mean() > 7.0   # horizontal membrane kept
+    assert out[:, :, 450:452].mean() - out[:, :, 460:470].mean() > 7.0             # vertical membrane kept
     assert abs(out.mean() - v.mean()) < 0.05
+
+
+def test_bands_on_one_side_only_and_nothing_added(tmp_path):
+    rng = np.random.default_rng(3)
+    nz, ny, nx = 40, 300, 700
+    band = 2.0 * np.sin(2 * np.pi * np.arange(ny) / 150.0)
+    side = np.clip((np.arange(nx) - 200) / 300.0, 0, 1)                # no band on the left, full on the right
+    v = (rng.normal(0, 1, (nz, ny, nx)) + band[None, :, None] * side[None, None, :]).astype(np.float32)
+    v[10:14, 150:154, 100:600] += 6.0                                  # a layer in 4 slices only: not a band
+    src, dst = str(tmp_path / 'a.mrc'), str(tmp_path / 'b.mrc')
+    _write(src, v)
+    destripe.destripe_file(src, dst)
+    with mrcfile.open(dst) as m:
+        out = m.data.copy()
+    right = out[:, 20:280, 560:660].mean((0, 2))
+    assert np.std(right) < 0.2 and np.std(v[:, 20:280, 560:660].mean((0, 2))) > 1.0
+    assert np.std(out[:, 20:280, 30:150].mean((0, 2))) < 0.2            # the left side gets no new bands
+    assert out[10:14, 150:154, 100:600].mean() - out[20:30, 150:154, 100:600].mean() > 5.0
+    removed = v - out                                                  # the same in every Z, and smooth
+    assert np.abs(removed - removed[0]).max() < 1e-3
+    from scipy import ndimage
+    hf = removed[0] - ndimage.gaussian_filter(removed[0], 2)
+    assert np.abs(hf[10:-10, 10:-10]).max() < 0.01                    # no fine detail: it adds nothing
 
 
 def test_command_is_dry_run_first_then_writes_and_resumes(tmp_path):

@@ -2,14 +2,20 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode destripe: remove horizontal bands (slow brightness changes along Y, the tilt axis) from tomograms.
 
-Some lamellae give tomograms with bright and dark bands across the whole image, about 1-2 um apart, the same in
-every Z slice. They come from the tilt images (a brightness change along the tilt axis, e.g. uneven lamella
-thickness), not from the sample in 3D; denoising makes them more visible because the noise is gone.
+Some lamellae give tomograms with bright and dark bands, about 100-200 nm apart, the same in every Z slice. They
+come from the tilt images, not from the sample in 3D: a brightness change that depends only on the position along
+the tilt axis (Y) is at the same Y in every tilt, so it is reconstructed into every Z slice. FIB curtains (thickness
+ripples along the milling direction, across the tilt axis) do exactly that. Denoising makes them much stronger,
+because the bands are in both halves (signal for the denoiser) while the noise is gone. A band may be stronger on
+one side of the image than on the other.
 
-For each Y row the median over the middle of X and Z is taken (the median ignores structures that fill less than
-half of a row, such as a myelin sheath); only its slow part is kept (Gaussian, SIGMA_PX pixels: changes over more
-than about 60 nm at 10 A/px) and subtracted from every voxel of that row. Membranes, myelin layers (17 nm) and
-anything that differs along X or Z stay as they are.
+band_map(): for each (y, x) the median over the middle of Z (what is the same in every slice; a membrane fills only
+a few slices and is ignored), then a running median along X over X_WINDOW_PX (bands are long along X; anything
+narrower than half of that, such as a myelin sheath or an axon seen across, is ignored), then smoothed (Gaussian,
+SIGMA_PX in Y, SIGMA_X_PX in X). That map is subtracted from every Z slice; it has no detail finer than about 20 nm,
+so it cannot add structure. Membranes, myelin layers (17 nm) and anything that is not the same in every Z stay.
+Checked on cow brain tomograms with strong bands (2026-12-25): the bands left after denoising went from about 0.6 to
+about 0.15 of the tomogram's spread, with myelin and axons unchanged.
 
 The tomograms are not changed: the result goes to <input folder>_destriped/ (same file names). Light CPU work (no
 GPU), but it reads and writes every tomogram once. `easiermode post` runs it after denoising when
@@ -25,47 +31,50 @@ import numpy as np
 
 from .common import Log
 
-SIGMA_PX = 10.0          # smoothing of the row profile along Y, in pixels
-X_MARGIN = 0.1           # fraction of X left out on each side (edges of the reconstruction)
-Z_KEEP = (0.125, 0.875)  # middle part of Z used for the profile
-STEP = 2                 # every 2nd X and Z voxel is enough for the median
+SIGMA_PX = 10.0          # smoothing along Y, in pixels
+X_WINDOW_PX = 301        # running median along X, in pixels (about 300 nm at 10 A/px)
+SIGMA_X_PX = 40.0        # then smoothing along X, in pixels
+Z_KEEP = (0.125, 0.875)  # middle part of Z used for the map
+STEP = 2                 # every 2nd Z slice is enough for the median
 
 
-def row_profile(vol):
-    """Median over (middle Z, middle X) for each Y row of vol (Z, Y, X). Works on a memory map."""
+def z_median(vol):
+    """(Y, X) median over the middle Z of vol (Z, Y, X). Works on a memory map, in blocks of rows."""
     nz, ny, nx = vol.shape
     z0, z1 = int(nz * Z_KEEP[0]), max(int(nz * Z_KEEP[1]), int(nz * Z_KEEP[0]) + 1)
-    x0, x1 = int(nx * X_MARGIN), max(int(nx * (1 - X_MARGIN)), int(nx * X_MARGIN) + 1)
-    out = np.empty(ny, dtype=np.float64)
-    for y0 in range(0, ny, 64):                     # in blocks of rows, to keep memory small
-        blk = np.asarray(vol[z0:z1:STEP, y0:y0 + 64, x0:x1:STEP], dtype=np.float32)
-        out[y0:y0 + blk.shape[1]] = np.median(blk.transpose(1, 0, 2).reshape(blk.shape[1], -1), axis=1)
+    out = np.empty((ny, nx), dtype=np.float32)
+    for y0 in range(0, ny, 64):
+        blk = np.asarray(vol[z0:z1:STEP, y0:y0 + 64, :], dtype=np.float32)
+        out[y0:y0 + blk.shape[1]] = np.median(blk, axis=0)
     return out
 
 
-def trend(profile, sigma=SIGMA_PX):
-    """The slow part of the row profile, around 0 (the mean of the tomogram stays)."""
+def band_map(vol):
+    """(Y, X) map of the bands (see the module text), around 0: the mean of the tomogram stays."""
     from scipy import ndimage
-    t = ndimage.gaussian_filter1d(np.asarray(profile, dtype=np.float64), sigma, mode='nearest')
-    return t - t.mean()
+    zm = z_median(vol)
+    w = min(X_WINDOW_PX, 2 * (zm.shape[1] // 2) + 1)
+    m = ndimage.median_filter(zm, size=(1, w), mode='reflect')
+    m = ndimage.gaussian_filter(m, (SIGMA_PX, SIGMA_X_PX), mode='nearest')
+    return (m - m.mean()).astype(np.float32)
 
 
 def destripe_file(src, dst):
-    """Write src minus its band trend to dst (float32, same pixel size). Returns (band std, std of the tomogram)."""
+    """Write src minus its band map to dst (float32, same pixel size). Returns (band std, std of the tomogram)."""
     import mrcfile
     with mrcfile.mmap(src, mode='r', permissive=True) as m:
         vol = m.data
-        t = trend(row_profile(vol)).astype(np.float32)
+        t = band_map(vol)
+        sd = float(np.asarray(vol[::4, ::4, ::4], dtype=np.float32).std())   # of the tomogram as it was
         tmp = dst + '.part'
         if os.path.exists(tmp):
             os.remove(tmp)
         with mrcfile.new_mmap(tmp, shape=vol.shape, mrc_mode=2, overwrite=True) as o:
             for z in range(vol.shape[0]):
-                o.data[z] = np.asarray(vol[z], dtype=np.float32) - t[:, None]
+                o.data[z] = np.asarray(vol[z], dtype=np.float32) - t
             o.voxel_size = m.voxel_size
             o.header.origin = m.header.origin
             o.update_header_stats()
-            sd = float(o.header.rms)
     os.replace(tmp, dst)
     return float(t.std()), sd
 

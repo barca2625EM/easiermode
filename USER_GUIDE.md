@@ -182,12 +182,15 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   about 4 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
 Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
 
-Horizontal bands (bright and dark stripes across the whole image, about 1-2 um apart, the same in every Z slice;
-seen on some lamellae, most visible after denoising) come from the tilt images, not from the sample.
+Horizontal bands (bright and dark stripes across the image, about 100-200 nm apart, the same in every Z slice;
+seen on some lamellae, much stronger after denoising) come from the tilt images, not from the sample: often FIB
+curtains (thickness ripples across the tilt axis), which are at the same Y in every tilt.
 `easiermode destripe --config <work>/easiermode.yaml --apply` writes copies without them to
 `denoised_<method>_destriped/` (`--input raw` for the reconstructions -> `raw_destriped/`); with
-`destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram; only slow
-changes along Y that fill whole rows are removed (membranes, myelin layers and everything else stay).
+`destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram. It removes only
+what is the same in every Z slice, long along X (a band may be stronger on one side) and smooth (nothing finer than
+about 20 nm), so it adds nothing; membranes, myelin layers and axons stay. Destriping the halves before denoising
+was tried too (cow brain, 2026-12-25): no visible gain over destriping the denoised tomograms.
 Only some tomograms have bands? Look at them in the Tomograms tab: in the large view of a denoised version
 (shown first, or beside the reconstruction; a menu picks one when several are shown),
 "Destripe this" writes only that tomogram to `denoised_<method>_destriped/` (about 1 min; the tomogram itself is not
