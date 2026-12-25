@@ -1033,6 +1033,8 @@ def main(work=None):
         pbusy(False)
         pclock_stop(code)
         proj_follow(False)
+        if apply:
+            tomo_show.refresh()                 # new tomograms into the Tomograms tab (a few stat calls)
         why = failure_reason(text) if code else ''
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
@@ -1212,6 +1214,8 @@ def main(work=None):
         set_busy(False)
         qclock_stop(code)
         post_follow(False)
+        if apply:
+            tomo_show.refresh()                 # new tomograms into the Tomograms tab (a few stat calls)
         why = failure_reason(text) if code else ''
         if apply:
             say('== finished with exit code %d ==\n' % code)

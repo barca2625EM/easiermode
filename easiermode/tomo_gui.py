@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 
 from . import projects
 from . import tomoview as tv
@@ -95,6 +96,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     obox.bind('<<ComboboxSelected>>', lambda e: show())
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
     ttk.Button(row2, text='Maps (SerialEM)...', command=lambda: open_maps()).pack(side='left', padx=(6, 0))
+    ttk.Button(row2, text='Refresh', command=lambda: check_new()).pack(side='left', padx=(6, 0))
 
     def project_src():
         from .map_gui import project_src as ps
@@ -138,6 +140,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         return True
     count = tk.StringVar(value='')
     tk.Label(row2, textvariable=count, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
+    updated = tk.StringVar(value='')
+    tk.Label(row2, textvariable=updated, font=SMALL, fg=GREEN, bg='white').pack(side='right', padx=10)
     tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
                       'of it). Click a picture for a large view; there "Compare with" puts a second version beside '
                       'it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
@@ -206,7 +210,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         add_recent(w)
         wbox['values'] = recent_projects()
         srcs = tv.sources(w)
+        st['srcs'] = srcs
         st['vers'] = tv.versions(w)
+        st['sig'] = signature(w)
+        updated.set('')
         sbox['values'] = [s for s, _ in srcs]
         if svar.get() not in sbox['values']:
             svar.set(srcs[0][0] if srcs else '')
@@ -219,6 +226,48 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         show()
         tidy_text()
 
+    def signature(w):
+        """Modification times of the work folder and its version folders: they change when a tomogram or a new
+        version folder is written. A few stat calls (no listing, no recursion)."""
+        out = []
+        for rel in ['.'] + [r for _, r in st.get('srcs', [])] + ['warp_tiltseries/reconstruction']:
+            try:
+                out.append((rel, os.stat(os.path.join(w, rel)).st_mtime))
+            except OSError:
+                out.append((rel, None))
+        return tuple(out)
+
+    def check_new(*a):
+        """New tomograms since the lists were read (a denoising or destripe finished, a new version appeared)?
+        Then read the lists again, keeping the scroll position. Only when asked: the tab is opened, the Refresh
+        button, a Run / Post of this window finished, the large view's version menu is opened. No timer."""
+        w = st['work']
+        if not w or not os.path.isdir(w):
+            return
+        sig = signature(w)
+        if sig == st.get('sig'):
+            return
+        old = {lab: set(d) for lab, d in st['vers'].items()}
+        refresh_lists(w)
+        new = {lab: set(d) for lab, d in st['vers'].items()}
+        if new == old:
+            updated.set('checked %s: nothing new' % time.strftime('%H:%M'))
+            return
+        show(keep_scroll=canvas.yview()[0])               # the cells again ("also:" lines), same place
+        added = sum(len(new[k] - old.get(k, set())) for k in new)
+        updated.set('updated %s: %d new tomogram%s' % (time.strftime('%H:%M'), added, '' if added == 1 else 's'))
+        for f in list(st.get('on_news', [])):
+            f()
+
+    def refresh_lists(w):
+        srcs = tv.sources(w)
+        st['srcs'] = srcs
+        st['vers'] = tv.versions(w)
+        sbox['values'] = [s for s, _ in srcs]
+        vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
+        st['segs'] = tv.segmentations(w)
+        st['sig'] = signature(w)
+
     def set_message(text):
         for c in list(st['cells'].values()):
             c['frame'].destroy()
@@ -226,7 +275,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         msg.set(text)
         count.set('')
 
-    def show(*a):
+    def show(*a, keep_scroll=None):
         w = st['work']
         rel = dict(tv.sources(w)).get(svar.get()) if w else None
         if not rel:
@@ -263,7 +312,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         st['ncol'] = 0
         place()
         counts()
-        canvas.yview_moveto(0)
+        if keep_scroll is None:
+            canvas.yview_moveto(0)
+        else:
+            root.after_idle(lambda: canvas.yview_moveto(keep_scroll))
 
         def make():                                         # thumbnails in the background, shown as they come
             for ts, path in items:
@@ -397,12 +449,30 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         avar = tk.StringVar(value='+ add a version to compare')
         abox = ttk.Combobox(hdr, textvariable=avar, values=addable, state='readonly', width=30)
         abox.pack(side='right', padx=(6, 16))
-        if not addable or len(cmps) >= MAX_PANELS - 1:
-            abox.config(state='disabled')
-            if others:
-                avar.set('(all versions shown)' if not addable else '(at most %d pictures)' % MAX_PANELS)
+        abox.config(postcommand=lambda: check_new())    # finished meanwhile? (a few stat calls)
+
+        def menu_state():
+            if not addable or len(cmps) >= MAX_PANELS - 1:
+                abox.config(state='disabled')
+                if others:
+                    avar.set('(all versions shown)' if not addable else '(at most %d pictures)' % MAX_PANELS)
+                else:
+                    avar.set('(no other version)')
             else:
-                avar.set('(no other version)')
+                abox.config(state='readonly', values=addable)
+                avar.set('+ add a version to compare')
+        menu_state()
+
+        def news():
+            """Versions of ts made since the window opened (e.g. a denoising that finished): into the menu."""
+            new = [lab for lab, d in st['vers'].items() if lab != shown and ts in d and lab not in others]
+            if new and top.winfo_exists():
+                others.extend(new)
+                addable.extend(new)
+                menu_state()
+        refs_news = st.setdefault('on_news', [])
+        refs_news.append(news)
+        top.bind('<Destroy>', lambda e: e.widget is top and news in refs_news and refs_news.remove(news), add='+')
 
         def add(*a):
             if avar.get() in addable:
@@ -696,19 +766,98 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         top.bind('<bracketleft>', lambda e: e.widget is not dbox and depth_step(-1))
         top.bind('<bracketright>', lambda e: e.widget is not dbox and depth_step(1))
 
+        # -- the pictures follow the window size --
+        shape0 = tv.shape(path)                          # (z, y, x)
+
+        def resized(e):
+            if e.widget is not top:
+                return
+            if refs.get('fitjob'):
+                top.after_cancel(refs['fitjob'])
+            refs['fitjob'] = top.after(300, refit)
+
+        def refit():
+            """New picture size from the window size: the XY (and, side by side, the XZ under it) as large as the
+            room allows. The picture is redrawn at once from the tomogram in memory, then read again at the new
+            size in the background when that gives more detail."""
+            nonlocal xy_size
+            refs['fitjob'] = None
+            if not top.winfo_exists():
+                return
+            W, H = top.winfo_width(), top.winfo_height()
+            if refs.get('wh') is None:                   # the first size is the window as it opened
+                refs['wh'] = (W, H)
+                return
+            if (W, H) == refs['wh']:
+                return
+            refs['wh'] = (W, H)
+            nz_, ny_, nx_ = shape0
+            big = float(max(ny_, nx_))
+            hx, wx = ny_ / big, nx_ / big                # picture height and width per unit of size
+            pic_h = xy_labs[0].winfo_height() + (xz_labs[0].winfo_height() if multi else 0)
+            other_h = top.winfo_reqheight() - pic_h      # everything that is not a picture
+            if multi:
+                s_w = ((W - 30) // len(panels) - 12) / wx
+                s_h = (H - other_h - 12) / (hx + wx * nz_ / float(nx_))
+            else:
+                s_w = (W - right.winfo_reqwidth() - 40) / wx
+                s_h = (H - other_h - 12) / hx
+            s = int(max(240, min(2400, s_w, s_h)))
+            if abs(s - xy_size) < 8:
+                return
+            old_b = -(-int(big) // max(1, xy_size))
+            xy_size = s
+            if multi:
+                for i, (lab, p, n) in enumerate(panels):
+                    refs['xzim%d' % i] = tv.xz(p, size=int(s * wx) if wx < 1 else s)
+                draw_xz()
+            draw()
+            if -(-int(big) // s) != old_b:               # more (or less) detail: read the tomograms again
+                smooth.set('reading the tomogram%s at the new size...' % ('s' if multi else ''))
+                refs['vols'] = {}
+                refs['slv'] = {}
+                threading.Thread(target=preload, daemon=True).start()
+        top.bind('<Configure>', resized, add='+')
+
+    def destripe_target(ts, shown, cmps):
+        """The versions on screen that "Destripe" can work on (denoised, not destriped yet): [label]. The first
+        picture first; so with the reconstruction first and denoised versions beside it, those are offered."""
+        return [lab for lab in [shown] + list(cmps) if lab.startswith('denoised_') and
+                not lab.endswith('_destriped') and ts in st['vers'].get(lab, {})]
+
     def destripe_row(top, right, ts, path, shown, cmps, reopen):
-        """'Destripe this': remove the horizontal bands of only this tomogram (CPU, about 1 min), into
-        <version>_destriped/; then 'Compare with destriped' shows it side by side."""
+        """'Destripe': remove the horizontal bands of only this tomogram (CPU, about 1 min), into
+        <version>_destriped/; then 'Compare with destriped' shows it side by side. Works on a denoised version
+        on screen (the first picture, or one beside it; a menu when there are several)."""
+        row = tk.Frame(right, bg='white')
+        row.pack(fill='x', pady=(0, 4))
+        cands = destripe_target(ts, shown, cmps)
+        pick = tk.StringVar(value=cands[0] if cands else shown)
+        inner = {'f': None}
+
+        def build_for(*a):
+            if inner['f'] is not None:
+                inner['f'].destroy()
+            inner['f'] = tk.Frame(row, bg='white')
+            inner['f'].pack(side='left', fill='x')
+            lab_ = pick.get()
+            p = st['vers'].get(lab_, {}).get(ts, path)
+            destripe_one(top, inner['f'], ts, p, lab_, cmps, reopen, menu=(cands, pick) if len(cands) > 1 else None)
+        pick.trace_add('write', build_for)
+        build_for()
+
+    def destripe_one(top, row, ts, path, shown, cmps, reopen, menu=None):
         from . import destripe as ds
         w = st['work']
         rel = dict(tv.sources(w)).get(shown, '')
         name = os.path.basename(path)
         lab = rel + '_destriped'
-        row = tk.Frame(right, bg='white')
-        row.pack(fill='x', pady=(0, 4))
         say = tk.StringVar()
-        b = ttk.Button(row, text='Destripe this')
+        b = ttk.Button(row, text='Destripe' if menu else 'Destripe this (%s)' % tv.short(shown))
         b.pack(side='left')
+        if menu:
+            ttk.Combobox(row, textvariable=menu[1], values=menu[0], state='readonly', width=26).pack(side='left',
+                                                                                                padx=(6, 0))
         lbl = tk.Label(row, textvariable=say, font=SMALL, fg=GRAY, bg='white', wraplength=420, justify='left')
         lbl.pack(side='left', padx=8)
 
@@ -962,8 +1111,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         if wvar.get().strip() != st['shown']:
             st['shown'] = wvar.get().strip()
             root.after(50, load)
+        else:
+            root.after(50, check_new)                # same project: only what is new since
     tidy_text()
     on_show.open_ts = open_ts
+    on_show.refresh = check_new
     def names():
         """The tilt series the project has a tomogram of (any version), also before this tab was opened."""
         w = st['work'] or (os.path.abspath(os.path.expanduser(work_var.get().strip())) if work_var.get().strip() else '')

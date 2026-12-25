@@ -123,7 +123,7 @@ def run_folder(work, src, out, patterns, say):
 def why_not(work, src):
     """'' if one tomogram of <work>/<src>/ may be destriped from the GUI now, else the reason (short text)."""
     if not src.startswith('denoised_'):
-        return 'destripe works on a denoised version (pick one above)'
+        return 'destripe works on a denoised version: put one on screen ("+ add a version to compare" above)'
     if src.endswith('_destriped'):
         return 'this is already a destriped version'
     try:

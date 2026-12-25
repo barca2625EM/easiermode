@@ -188,7 +188,8 @@ seen on some lamellae, most visible after denoising) come from the tilt images, 
 `denoised_<method>_destriped/` (`--input raw` for the reconstructions -> `raw_destriped/`); with
 `destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram; only slow
 changes along Y that fill whole rows are removed (membranes, myelin layers and everything else stay).
-Only some tomograms have bands? Look at them in the Tomograms tab: in the large view of a denoised version,
+Only some tomograms have bands? Look at them in the Tomograms tab: in the large view of a denoised version
+(shown first, or beside the reconstruction; a menu picks one when several are shown),
 "Destripe this" writes only that tomogram to `denoised_<method>_destriped/` (about 1 min; the tomogram itself is not
 changed), then "Compare with destriped" shows both side by side. The command above later skips the ones done.
 
@@ -494,7 +495,10 @@ one level down). "Remove from the list" only takes it out of the list; nothing i
 `~/.easiermode/recent_projects.txt`.
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
-of that tomogram. Click one for a large view; there "+ add a version to compare" puts more versions (for
+of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
+tab again, press "Refresh", or open the "+ add a version" menu, and when a Run / Post of this window ends (it only
+looks at the folders' change times then; nothing runs in the background). The large view's pictures grow and
+shrink with its window. Click one for a large view; there "+ add a version to compare" puts more versions (for
 example the reconstruction next to two denoising methods, up to 5 pictures) side by side at the same Z, and the
 small x next to a name takes it away again; when easymode segmented this tilt series (`<work>/segmented*/`),
 "Segmentation on top" paints each ticked feature in its own colour on every picture (XY at the slider's Z and
