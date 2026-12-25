@@ -192,6 +192,15 @@ Only some tomograms have bands? Look at them in the Tomograms tab: in the large 
 "Destripe this" writes only that tomogram to `denoised_<method>_destriped/` (about 1 min; the tomogram itself is not
 changed), then "Compare with destriped" shows both side by side. The command above later skips the ones done.
 
+A FIB lamella that lies tilted in finished tomograms (reconstructed without `recon.pretilt`) can be turned flat
+afterwards: `easiermode level --config <work>/easiermode.yaml --apply` (Post tab: Level card) turns each tomogram by
+the lamella angle WarpTools measured in its CTF step (`PlaneNormal` in `warp_tiltseries/<ts>.xml`) about the tilt
+axis (`--both`: also about X). `--input raw` (default) writes `raw_leveled/`, `--input <method>` levels
+`denoised_<method>/` into `denoised_<method>_leveled/`; the angles go to `level_angles.csv` there. CPU only, about
+1 min and 5 GB of memory per tomogram; the tomograms are not changed. The corners of the turned volume have no data
+(mean grey) and every voxel is interpolated once, so setting the pretilt before reconstruction is better when you
+can rerun it.
+
 Segment (on the tomograms; about 1-3 min per tomogram per feature; pretrained easymode networks; writes one 3D
 mask per feature and tomogram). Any of: `membrane`, `ribosome`, `microtubule`, `actin`, `intermediate_filament`,
 `mitochondrion`, `mitochondrial_granule`, `nucleus`, `nuclear_envelope`, `npc` (nuclear pore), `chromatin`,
@@ -803,6 +812,7 @@ Two commands are all most people need:
 | `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps and Tomograms tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
+| `level` | turn finished tomograms so that a tilted lamella lies flat (angle from WarpTools' CTF plane) into `raw_leveled/` or `denoised_<method>_leveled/` (CPU) |
 
 The other commands are the parts of `run`; you need them only to do one part by hand.
 

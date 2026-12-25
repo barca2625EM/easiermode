@@ -94,6 +94,9 @@ about them. Most are checked automatically; this list explains the messages.
   15 degrees) it gave +9..+21 for two thirds but negative values for 7 of 37, even within one lamella; and
   AreTomo3 2.2.2 ignores a given offset (`-TiltCor 1 15`) without its CTF step. Holey-carbon grids have no
   pretilt: keep 0.
+  Already reconstructed and no time to rerun: `easiermode level` (Post tab: Level) turns the finished tomograms
+  by the angle WarpTools measured (CTF plane) into `<folder>_leveled/`; the corners get no data and the voxels
+  are interpolated once.
 - Dark tilts are kept (`-DarkTol 0.01`), else the tilt count no longer matches on import.
 - `AreTomo failed` in the log must be 0: a failed tilt series could otherwise import an OLD alignment.
   easiermode stops before import when it sees failures.

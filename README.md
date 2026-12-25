@@ -60,7 +60,7 @@ easiermode gui
 | **Tools** | the tools in use; install or update them |
 | **Projects** | the projects you worked on; double-click one to continue it (all tabs use it) |
 | **Project** | raw data folder, new working folder, pixel size, dose, options; **Dry-run**, then **Run** |
-| **Post** | denoise, segment or destripe finished tomograms |
+| **Post** | denoise, segment, destripe or level (turn a tilted lamella flat) finished tomograms |
 | **Maps** | SerialEM maps with the tilt series on them |
 | **Tomograms** | look at the results, keep or exclude, GIFs, tidy up |
 

@@ -6,6 +6,7 @@
 # on a submit node or the workstation. recon is heavy GPU work: it runs directly only on a workstation;
 # on the cluster it must be submitted through Slurm: easiermode sbatch writes the job script.
 # axis is light (small text files).
+# destripe and level read and write every tomogram (CPU): on the cluster only inside a job / interactive session.
 # post (denoise/segment) is GPU work too: same rule as recon.
 
 import argparse
@@ -158,6 +159,11 @@ def _add_post_switches(s):
 def cmd_destripe(args):
     from .destripe import run_destripe
     return run_destripe(_load(args), inp=args.input, apply=args.apply, method=args.method)
+
+
+def cmd_level(args):
+    from .level import run_level
+    return run_level(_load(args), inp=args.input, apply=args.apply, method=args.method, both=args.both, ts=args.ts)
 
 
 def cmd_axis(args):
@@ -495,6 +501,21 @@ def build_parser():
                    help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
     s.add_argument('--apply', action='store_true', help='actually write the files')
     s.set_defaults(func=cmd_destripe)
+
+    s = sub.add_parser('level', help='turn tomograms so that a tilted lamella lies flat (by the plane WarpTools '
+                                     'measured); writes <folder>_leveled/ (CPU; dry-run unless --apply)')
+    s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
+    s.add_argument('--input', default='raw',
+                   help='raw (default: the reconstructions; output raw_leveled/), a denoise method (n2n, ddw, iso, '
+                        'cryocare, icecream, cryocare_icecream: the newest denoised_<method>/), denoised (that of '
+                        'denoise.method) or a folder name in the work folder; output <folder>_leveled/')
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
+                   help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
+    s.add_argument('--both', action='store_true',
+                   help='also turn about X (default: only about the tilt axis, where FIB lamellae are tilted)')
+    s.add_argument('--ts', nargs='+', default=None, help='only these tilt series (wildcards allowed; default: all)')
+    s.add_argument('--apply', action='store_true', help='actually write the files')
+    s.set_defaults(func=cmd_level)
 
     s = sub.add_parser('status', help='show which stages are done / partial / not started')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')

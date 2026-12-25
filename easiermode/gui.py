@@ -83,6 +83,12 @@ def seg_choices(methods):
     return out
 
 
+def level_folder(choice, methods=()):
+    """The output folder easiermode level uses for a "Level" choice (raw or a denoise method)."""
+    m = (list(methods) or ['?'])[0] if choice == 'denoised' else choice
+    return 'raw_leveled/' if choice in ('', 'raw') else 'denoised_%s_leveled/' % m
+
+
 def seg_folder(choice, methods=()):
     """The output folder easiermode uses for a "Segment on" choice."""
     m = (list(methods) or ['?'])[0] if choice == 'denoised' else choice
@@ -307,7 +313,8 @@ def from_config(path):
 
 
 POST_DEFAULTS = {'p_denoise_on': True, 'p_method': 'cryocare', 'p_segment': False, 'p_features': 'membrane',
-                 'p_seg_input': 'denoised', 'p_which': 'all', 'p_best': '5', 'p_ts': '', 'p_destripe': False}
+                 'p_seg_input': 'denoised', 'p_which': 'all', 'p_best': '5', 'p_ts': '', 'p_destripe': False,
+                 'p_level': False, 'p_level_on': 'raw', 'p_level_both': False}
 METHODS = DENOISE[1:]
 TS_RE = re.compile(r'^[A-Za-z0-9_.*?\[\]-]+$')
 
@@ -328,8 +335,8 @@ def post_check(work, p):
         bad.append('working folder: give the full path')
     elif not os.path.isfile(os.path.join(work.strip(), 'easiermode.yaml')):
         bad.append('working folder: no easiermode.yaml there (make the project first: Project tab)')
-    if not p['p_denoise_on'] and not p['p_segment'] and not p['p_destripe']:
-        bad.append('nothing to do: tick Denoise, Segment or Destripe')
+    if not p['p_denoise_on'] and not p['p_segment'] and not p['p_destripe'] and not p.get('p_level'):
+        bad.append('nothing to do: tick Denoise, Segment, Destripe or Level')
     if (p['p_denoise_on'] or p['p_destripe']) and not method_text(p['p_method']):
         bad.append('denoise: tick at least one method')
     if p['p_segment'] and not split_features(p['p_features']):
@@ -337,6 +344,9 @@ def post_check(work, p):
     si = p.get('p_seg_input') or 'denoised'
     if p['p_segment'] and si not in ('raw', 'denoised') and si not in seg_choices(method_text(p['p_method'])):
         bad.append('segmentation: "Segment on %s": tick %s under Denoise (or segment the raw tomograms)' % (si, si))
+    lo = p.get('p_level_on') or 'raw'
+    if p.get('p_level') and lo != 'raw' and lo not in seg_choices(method_text(p['p_method'])):
+        bad.append('level: "Level the tomograms of %s": tick %s under Denoise (or level the raw tomograms)' % (lo, lo))
     bad += ['segmentation: %r is not an easymode feature name' % f for f in split_features(p['p_features'])
             if not re.match(r'^[a-z0-9_]+$', f)]
     if p['p_which'] == 'best':
@@ -372,6 +382,11 @@ def post_commands(work, p):
     out = [' '.join(a)] if p['p_denoise_on'] or p['p_segment'] else []    # destripe alone: no post run
     if p['p_destripe']:
         out += ['easiermode destripe --config %s --method %s' % (conf, m) for m in ms]
+    if p.get('p_level'):                                                    # last: it may level what was denoised
+        b = ['easiermode', 'level', '--config', conf, '--input', p.get('p_level_on') or 'raw']
+        b += ['--both'] if p.get('p_level_both') else []
+        b += ['--ts'] + [q(n) for n in p['p_ts'].split()] if p['p_which'] == 'list' else []
+        out.append(' '.join(b))
     return out
 
 
@@ -550,10 +565,11 @@ def main(work=None):
         from_text()
         return box
 
-    def seg_on_row(parent, choice_var, get_methods):
-        """'Segment on the tomograms of: [raw | a denoise method]  -> segmented_<method>/'."""
+    def seg_on_row(parent, choice_var, get_methods, text='Segment on the tomograms of', folder=seg_folder):
+        """'Segment on the tomograms of: [raw | a denoise method]  -> segmented_<method>/' (or another text and
+        output folder, e.g. for Level)."""
         row = ttk.Frame(parent)
-        ttk.Label(row, text='Segment on the tomograms of').pack(side='left')
+        ttk.Label(row, text=text).pack(side='left')
         cb = ttk.Combobox(row, textvariable=choice_var, state='readonly', width=20)
         hint = ttk.Label(row, text='', style='Hint.TLabel')
 
@@ -564,7 +580,7 @@ def main(work=None):
                 return                                      # the trace calls refresh again
             cb.config(values=seg_choices(ms))
             hint.config(text='-> %s  (raw = not denoised; each choice has its own folder)'
-                        % seg_folder(choice_var.get(), ms))
+                        % folder(choice_var.get(), ms))
         cb.config(postcommand=refresh)
         cb.pack(side='left', padx=6)
         hint.pack(side='left')
@@ -1103,6 +1119,21 @@ def main(work=None):
     pseg_row.pack(side='left')
     var['p_method'].trace_add('write', pseg_later)
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
+    _, cl = card(qbody, 'Level (tilted lamella)')
+    lrow = ttk.Frame(cl)
+    lrow.pack(fill='x')
+    ttk.Checkbutton(lrow, text='Level', variable=var['p_level']).pack(side='left', padx=(0, 12))
+    plev_row, plev_later = seg_on_row(lrow, var['p_level_on'], lambda: method_text(var['p_method'].get()),
+                                      text='the tomograms of', folder=level_folder)
+    plev_row.pack(side='left')
+    var['p_method'].trace_add('write', plev_later)
+    ttk.Checkbutton(cl, text='also about X (default: only about the tilt axis, where FIB lamellae are tilted)',
+                    variable=var['p_level_both']).pack(anchor='w', pady=(4, 0))
+    ttk.Label(cl, text='Turns each tomogram by the lamella angle WarpTools measured (CTF plane), so the lamella '
+                       'lies flat. CPU, about 1 min per tomogram; the tomograms are not changed. The corners get no '
+                       'data and voxels are interpolated once: setting the pretilt before reconstruction (Run tab, '
+                       'Advanced) is better when you can.', style='Hint.TLabel', wraplength=1100,
+              justify='left').pack(anchor='w', pady=(2, 0))
     qh, cr = card(qbody, 'Run', expand=True)
     (post_refresh, post_follow, qclock_start, qclock_feed,
      qclock_stop) = progress_panel(qbody)                       # ring + stages, below the run card

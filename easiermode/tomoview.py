@@ -43,8 +43,11 @@ def _mrcs(folder):
 
 
 def sources(work):
-    """[(label, folder relative to work)]: reconstruction first, then the denoised_*/ folders with tomograms."""
+    """[(label, folder relative to work)]: reconstruction first, then raw_leveled/ (easiermode level) and the
+    denoised_*/ folders with tomograms."""
     out = [('reconstruction', RECON)] if _mrcs(os.path.join(work, RECON)) else []
+    if _mrcs(os.path.join(work, 'raw_leveled')):
+        out.append(('raw_leveled', 'raw_leveled'))
     try:
         names = sorted(os.listdir(work))
     except OSError:
@@ -469,8 +472,8 @@ def _size(p):
 
 def files_of(work, names):
     """[(relative path, bytes)] of the files made for these tilt series that may be moved away: the
-    reconstruction (with its even/odd halves, ctf volume and PNG), every denoised_*/ and segmented*/ copy and the
-    cryoCARE halves. Never raw data, warp_frameseries/, tilt-series processing or trained models."""
+    reconstruction (with its even/odd halves, ctf volume and PNG), every denoised_*/, segmented*/ and raw_leveled/
+    copy and the cryoCARE halves. Never raw data, warp_frameseries/, tilt-series processing or trained models."""
     # <ts>_<apix>Apx then . or _ (TS_1_ts_01 must not catch TS_1_ts_010)
     pat = re.compile(r'^(%s)_\d+\.\d+Apx[._]' % '|'.join(re.escape(n) for n in names)) if names else None
     out = []
@@ -479,7 +482,7 @@ def files_of(work, names):
         top = sorted(os.listdir(work))
     except OSError:
         top = []
-    dirs += [n for n in top if (n.startswith('denoised_') or n.startswith('segmented'))
+    dirs += [n for n in top if (n.startswith('denoised_') or n.startswith('segmented') or n == 'raw_leveled')
              and os.path.isdir(os.path.join(work, n))]
     dirs += [os.path.join('cryocare_halves', s) for s in ('even', 'odd')]
     for rel in dirs:
