@@ -404,6 +404,23 @@ def outline(vitem, frmv, mitem, frm, b):
     return out
 
 
+TS_NUM_RE = re.compile(r'(?<![A-Za-z0-9])TS_(\d+)_')
+
+
+def ts_key(name):
+    """A tilt-series name without the zeros easiermode link may add to its TS number (the working folder has
+    TS_05_ts_003 when the raw data has TS_5_ts_003 next to TS_10_...): the same key for both."""
+    return TS_NUM_RE.sub(lambda m: 'TS_%d_' % int(m.group(1)), name)
+
+
+def same_ts(ts, names):
+    """The name in names for tilt series ts (the same name, or the same with / without padded zeros), or None."""
+    if ts in names:
+        return ts
+    k = ts_key(ts)
+    return next((n for n in names if ts_key(n) == k), None)
+
+
 def targets(folder):
     """{tilt series: (stage x, stage y)} of the tilt series in folder. PACEtomo's <name>_tgts.txt files give each
     target's stage position (tsfile, stageX, stageY); tilt series without one get the StagePosition of their
@@ -452,7 +469,8 @@ def where(folder, ts, nav=None, tgts=None, found=None):
     than the grid map), or None. found: maps(folder, nav) when already listed."""
     nav = nav_maps(folder) if nav is None else nav
     tgts = targets(folder) if tgts is None else tgts
-    if ts not in tgts:
+    ts = same_ts(ts, tgts)                     # TS_05_ts_003 of a working folder = TS_5_ts_003 of the raw data
+    if ts is None:
         return None
     sx, sy = tgts[ts]
     files = set(os.path.basename(p) for p, _ in (found if found is not None else maps(folder, nav)))

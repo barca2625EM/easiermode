@@ -56,8 +56,9 @@ def project_src(work):
 
 
 def match(ts, names):
-    """The tomogram of names for tilt series ts (same name), or None."""
-    return ts if ts in names else None
+    """The tomogram of names for tilt series ts (same name, or the same with the zeros easiermode link adds to the
+    TS number: TS_5_ts_003 on the map = TS_05_ts_003 in the working folder), or None."""
+    return mv.same_ts(ts, names)
 
 
 def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=None, have=None, bg='white',
@@ -235,7 +236,7 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             i = [p for p, _ in found].index(loc[0])
             st['goto_sec'] = loc[1]
         elif st.get('goto_ts'):
-            info.set('%s: not on a map of the navigator here' % st['goto_ts'])
+            st['why'] = '(%s: not on a map of the navigator here)' % st['goto_ts']   # said after the map is shown
             st['goto_ts'] = None
         mbox.current(i)                                   # first a map the navigator knows (with tilt series)
         pick()
@@ -308,11 +309,13 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         st.update(zoom=1.0, u=0.5, v=0.5)
         px = mv.stage_info(p + '.mdoc').get(sec, (0, 0, 0))[2] if mv.is_montage(p) else 0
         h, w = img.shape
-        info.set('%d x %d px shown (binned %d)%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else ''))
+        info.set('%d x %d px shown (binned %d)%s%s' % (w, h, b, ', %.1f um wide' % (w * b * px / 1e4) if px else '',
+                                                       '   ' + st.pop('why') if st.get('why') else ''))
         set_marks(marks)
         st['lays_now'] = None
         ts = st.pop('goto_ts', None)
-        if ts and ts in [t for t, _, _ in marks]:
+        ts = mv.same_ts(ts, [t for t, _, _ in marks]) if ts else None    # the name the map uses
+        if ts:
             select(ts, centre=True)
         redraw()
         start_fit(gen, p, sec, img, b, marks)
@@ -543,6 +546,10 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         ts = st['pick']
         if not ts or on_ts is None:
             return
+        try:
+            ts = match(ts, set(have())) or ts if have else ts     # the working folder's name of it
+        except Exception:
+            pass
         if not on_ts(ts):
             info.set('%s: no tomogram of it in the project (open the project in the Tomograms tab first)' % ts)
 

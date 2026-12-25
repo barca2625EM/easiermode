@@ -123,7 +123,16 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             return
         from . import map_gui
         map_gui.open_window(root, tk, ttk, filedialog, messagebox, FAM, where,
-                            on_ts=lambda t: open_ts(t, show_tab=False), have=names, ts=ts)
+                            on_ts=lambda t: open_ts(t, show_tab=False), have=names,
+                            ts=raw_of().get(ts, ts))       # the name SerialEM / PACEtomo gave it
+
+    def raw_of():
+        """{working-folder name: raw-data name} of the project (link report), read once per project."""
+        w = st['work'] or (os.path.abspath(os.path.expanduser(work_var.get().strip())) if work_var.get().strip()
+                           else '')
+        if st.get('raw_of', (None,))[0] != w:
+            st['raw_of'] = (w, tv.raw_names(w) if w else {})
+        return st['raw_of'][1]
 
     def open_ts(ts, show_tab=True):
         """The large view (a window) of tilt series ts; False if the open project has no tomogram of it.
@@ -136,8 +145,13 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 wvar.set(work_var.get().strip())
             st['shown'] = wvar.get().strip()
             load()
-        if ts not in dict(st['items']):
-            return False
+        have = dict(st['items'])
+        if ts not in have:                                 # a name from the maps: the raw data's name
+            back = {r: w for w, r in raw_of().items()}
+            from .mapview import same_ts
+            ts = back.get(ts) if back.get(ts) in have else same_ts(ts, list(have))
+            if ts is None:
+                return False
         root.after(50, lambda: large(ts))
         return True
     count = tk.StringVar(value='')
@@ -1165,7 +1179,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             return set(t for t, _ in st['items'])
         if w not in st.setdefault('names', {}):
             st['names'] = {w: set().union(*([set(d) for d in tv.versions(w).values()] or [set()]))}
-        return st['names'][w] | set(t for t, _ in st['items'])
+        out = st['names'][w] | set(t for t, _ in st['items'])
+        raw = raw_of()
+        return out | set(raw[t] for t in out if t in raw)  # also the raw-data names (green on the maps)
     on_show.names = names
     on_show.src = lambda: project_src()
     on_show.goto_maps = None          # set by the window that has a Maps tab

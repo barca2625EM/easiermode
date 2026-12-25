@@ -20,6 +20,17 @@ def test_where_is_the_finest_map(tmp_path):
     assert mv.where(d, 'TS_2_ts_001', nav, tgts) == (str(tmp_path / 'grid.mrc'), 0)   # only on the grid map
     assert mv.where(d, 'TS_3_ts_001', nav, tgts) is None                               # on no map
     assert mv.where(d, 'TS_9_ts_001', nav, tgts) is None                               # no position known
+    assert mv.where(d, 'TS_01_ts_001', nav, tgts) == (str(tmp_path / 'lam.mrc'), 0)   # padded working-folder name
+
+
+def test_padded_names_match_the_map_names():
+    """easiermode link pads TS numbers when widths differ (TS_5 next to TS_10 -> TS_05): the map still finds them."""
+    from easiermode import map_gui
+    assert mv.ts_key('TS_05_ts_003') == mv.ts_key('TS_5_ts_003') == 'TS_5_ts_003'
+    assert mv.same_ts('TS_05_ts_003', ['TS_5_ts_003', 'TS_50_ts_003']) == 'TS_5_ts_003'
+    assert mv.same_ts('TS_5_ts_003', {'TS_05_ts_003'}) == 'TS_05_ts_003'
+    assert mv.same_ts('TS_5_ts_003', ['TS_15_ts_003', 'TS_5_ts_030']) is None
+    assert map_gui.match('TS_5_ts_001', {'TS_05_ts_001'}) == 'TS_05_ts_001'
 
 
 def test_view_picture_as_fine_as_the_map_is_laid(tmp_path):
@@ -31,3 +42,12 @@ def test_view_picture_as_fine_as_the_map_is_laid(tmp_path):
     nav = {('poly_map.mrc', 0): lam, ('TS_2_tgt_001_view.mrc', 0): view, ('search.mrc', 0): coarse}
     f = mv.finer(nav, str(tmp_path / 'poly_map.mrc'), 0, str(tmp_path))
     assert [p for p, _, _ in f] == [str(tmp_path / 'TS_2_tgt_001_view.mrc')]
+
+
+def test_link_report_names(tmp_path):
+    """The link report pairs the working-folder names with the raw-data names, whatever the naming."""
+    from easiermode import tomoview
+    (tmp_path / 'easiermode_link_report.csv').write_text(
+        'ts,raw_name,status\nTS_05_ts_003,TS_5_ts_003,OK\nTS_10_ts_001,TS_10_ts_001,OK\n')
+    assert tomoview.raw_names(str(tmp_path)) == {'TS_05_ts_003': 'TS_5_ts_003'}
+    assert tomoview.raw_names(str(tmp_path / 'none')) == {}

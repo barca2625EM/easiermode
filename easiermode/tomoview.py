@@ -42,6 +42,18 @@ def _mrcs(folder):
         return []
 
 
+def raw_names(work):
+    """{working-folder tilt-series name: its name in the raw data} from easiermode_link_report.csv (written by
+    easiermode link; it can rename, e.g. TS_5_ts_003 -> TS_05_ts_003). Only names that differ; {} without it."""
+    import csv
+    try:
+        with open(os.path.join(work, 'easiermode_link_report.csv'), newline='', errors='replace') as fh:
+            return {r['ts']: r['raw_name'] for r in csv.DictReader(fh)
+                    if r.get('ts') and r.get('raw_name') and r['ts'] != r['raw_name']}
+    except (OSError, KeyError, csv.Error):
+        return {}
+
+
 def sources(work):
     """[(label, folder relative to work)]: reconstruction first, then raw_leveled/ (easiermode level) and the
     denoised_*/ folders with tomograms."""
