@@ -159,8 +159,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     updated = tk.StringVar(value='')
     tk.Label(row2, textvariable=updated, font=SMALL, fg=GREEN, bg='white').pack(side='right', padx=10)
     tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
-                      'of it). Click a picture for a large view; there "Compare with" puts a second version beside '
-                      'it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
+                      'of it). Double-click a picture for a large view; there "+ add a version to compare" puts more '
+                      'versions beside it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
                       'tomogram_choice.txt). Nothing is deleted here.',
              font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=2, column=0, columnspan=4, sticky='w',
                                                                   pady=(4, 0))
@@ -309,7 +309,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             f = tk.Frame(grid, bg='white', highlightthickness=3)
             pic = tk.Label(f, text='...', width=CELL // 8, height=CELL // 18, bg='#EEF1F6', cursor='hand2')
             pic.pack()
-            pic.bind('<Button-1>', lambda e, ts=ts: large(ts))
+            pic.bind('<Double-Button-1>', lambda e, ts=ts: large(ts))
+            pic.bind('<Button-1>', lambda e, ts=ts: msg.set('Double-click to open %s in a large view' % ts))
             tk.Label(f, text=ts, font=BOLD, bg='white').pack(anchor='w', padx=4)
             tk.Label(f, text=tv.metric_text(st['metrics'].get(ts)), font=SMALL, fg=GRAY, bg='white',
                      wraplength=CELL, justify='left').pack(anchor='w', padx=4)
@@ -840,8 +841,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             if not top.winfo_exists():
                 return
             W, H = top.winfo_width(), top.winfo_height()
-            if refs.get('wh') is None:                   # the first size is the window as it opened
-                refs['wh'] = (W, H)
+            if W < 50 or H < 50:                         # not mapped yet
+                return
+            top.geometry('%dx%d' % (W, H))               # fixed from now on: new picture sizes must not resize the
+            if refs.get('wh') is None:                   # window, or the next fit shrinks them again (a loop)
+                refs['wh'] = (W, H)                      # the first size is the window as it opened
                 return
             if (W, H) == refs['wh']:
                 return
@@ -849,8 +853,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             nz_, ny_, nx_ = shape0
             big = float(max(ny_, nx_))
             hx, wx = ny_ / big, nx_ / big                # picture height and width per unit of size
-            pic_h = xy_labs[0].winfo_height() + (xz_labs[0].winfo_height() if multi else 0)
-            other_h = top.winfo_reqheight() - pic_h      # everything that is not a picture
+            pic_h = xy_labs[0].winfo_reqheight() + (xz_labs[0].winfo_reqheight() if multi else 0)
+            other_h = top.winfo_reqheight() - pic_h      # everything that is not a picture (both as requested)
             if multi:
                 s_w = ((W - 30) // len(panels) - 12) / wx
                 s_h = (H - other_h - 12) / (hx + wx * nz_ / float(nx_))
@@ -882,7 +886,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
 
     def destripe_row(top, right, ts, path, shown, cmps, reopen):
         """'Destripe': remove the horizontal bands of only this tomogram (CPU, about 1 min), into
-        <version>_destriped/; then 'Compare with destriped' shows it side by side. Works on a denoised version
+        <version>_destriped/, then shown side by side at once (later: "+ add a version to compare"). Works on a denoised version
         on screen (the first picture, or one beside it; a menu when there are several)."""
         row = tk.Frame(right, bg='white')
         row.pack(fill='x', pady=(0, 4))
@@ -924,11 +928,9 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 reopen()
 
         def as_compare(text):
-            say.set(text)
-            if lab in cmps:
-                b.config(text='Compare with destriped', state='disabled')
-            else:
-                b.config(text='Compare with destriped', command=compare, state='normal')
+            b.pack_forget()                              # done: nothing more to press here
+            say.set(text + ('  Shown beside.' if lab in cmps else
+                            '  To see it: "+ add a version to compare" above, %s.' % lab))
 
         def go():
             size = os.path.getsize(path)
@@ -976,6 +978,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 return
             lbl.config(fg=GREEN)
             as_compare('Done: %s/%s (the bands were %.1f%% of the tomogram\'s spread).' % (lab, name, pc))
+            if w == st['work']:
+                compare()                                # the window again, the destriped one beside
 
         b.config(command=go)
         why = ds.why_not(w, rel) if rel else 'no version folder'
