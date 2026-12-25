@@ -86,6 +86,9 @@ denoise:                      # after recon (also: easiermode post); GPU, about 
   icecream_train: null        # icecream only: the same, for IceCream
   destripe: false             # true = after denoising also write <output>_destriped/ without horizontal bands
                               #   (slow brightness changes along Y seen on some lamellae; CPU; easiermode destripe)
+  destripe_first: false       # true = remove the bands from the tomograms AND their even/odd halves BEFORE denoising
+                              #   (-> recon_destripe_first/); the output is then denoised_<method>_destripe_first/,
+                              #   apart from the other results (CPU, a few s per file; the models are kept)
   icecream_iterations: null   # icecream only: training iterations on ONE GPU (null = 50000, about 11.5 h); divided
                               #   by the number of GPUs (IceCream's multi-GPU training)
   cryocare_full: true         # cryocare_icecream only: also write the cryoCARE-only tomograms to denoised_cryocare/
@@ -224,7 +227,8 @@ ADVANCED = [
 ADVANCED_KEYS = [a[0] for a in ADVANCED]
 # also settable with --set, but shown elsewhere in the GUI (not in the Advanced card)
 SET_ONLY = [('segment.input', 'raw', 'Segment on', 'raw or a denoise method',
-             'choice:raw:denoised:n2n:ddw:iso:cryocare:icecream:cryocare_icecream')]
+             'choice:raw:denoised:n2n:ddw:iso:cryocare:icecream:cryocare_icecream'),
+            ('denoise.destripe_first', 'false', 'Destripe before denoising', 'true | false', 'bool')]
 
 
 def advanced_value(key, text):

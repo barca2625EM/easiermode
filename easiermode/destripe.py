@@ -19,7 +19,15 @@ about 0.15 of the tomogram's spread, with myelin and axons unchanged.
 
 The tomograms are not changed: the result goes to <input folder>_destriped/ (same file names). Light CPU work (no
 GPU), but it reads and writes every tomogram once. `easiermode post` runs it after denoising when
-denoise.destripe is true. The Tomograms tab's "Destripe this" (one(): only the tomogram you look at) is for when only
+denoise.destripe is true.
+
+Before denoising instead (denoise.destripe_first: true, run_first()): the tomograms AND their even/odd halves go to
+recon_destripe_first/ (+ even/, odd/), the denoiser reads them from there and writes denoised_<method>_destripe_first/
+(cryocare_icecream: halves in cryocare_halves_destripe_first/). These names never meet the ones of destripe after
+denoising (<folder>_destriped/) or of plain denoising, so the results stay apart. Each copy gets the time stamp of
+the file it was made from: the checks "is the model / output older than its tomograms" then work as on Warp's files,
+and a tomogram that is reconstructed again is destriped again. The existing cryoCARE / IceCream models are used as
+they are (checked 2026-12-25: the old model on destriped halves looked the same as a model retrained on them). The Tomograms tab's "Destripe this" (one(): only the tomogram you look at) is for when only
 some tomograms have bands; the command later skips the ones already done.
 """
 
@@ -36,6 +44,8 @@ X_WINDOW_PX = 301        # running median along X, in pixels (about 300 nm at 10
 SIGMA_X_PX = 40.0        # then smoothing along X, in pixels
 Z_KEEP = (0.125, 0.875)  # middle part of Z used for the map
 STEP = 2                 # every 2nd Z slice is enough for the median
+FIRST_DIR = 'recon_destripe_first'   # destripe before denoising: tomograms + even/ odd/ halves
+FIRST_SUFFIX = '_destripe_first'     # denoised_<method>_destripe_first/ (and cryocare_halves_destripe_first/)
 
 
 def z_median(vol):
@@ -59,8 +69,9 @@ def band_map(vol):
     return (m - m.mean()).astype(np.float32)
 
 
-def destripe_file(src, dst):
-    """Write src minus its band map to dst (float32, same pixel size). Returns (band std, std of the tomogram)."""
+def destripe_file(src, dst, keep_time=False):
+    """Write src minus its band map to dst (float32, same pixel size). Returns (band std, std of the tomogram).
+    keep_time: dst gets the modification time of src (it stands for src; see run_first)."""
     import mrcfile
     with mrcfile.mmap(src, mode='r', permissive=True) as m:
         vol = m.data
@@ -76,6 +87,9 @@ def destripe_file(src, dst):
             o.header.origin = m.header.origin
             o.update_header_stats()
     os.replace(tmp, dst)
+    if keep_time:
+        st = os.stat(src)
+        os.utime(dst, (st.st_atime, st.st_mtime))
     return float(t.std()), sd
 
 
@@ -127,6 +141,49 @@ def run_folder(work, src, out, patterns, say):
     done = todo(work, src, out, patterns)[0]
     say('destripe: %d of %d done in %.1f min' % (len(names) - len(done), len(names), (time.time() - t0) / 60))
     return 1 if done else 0
+
+
+def first_todo(work, raw_dir, patterns):
+    """Destripe before denoising: [(source, destination)] not done yet (missing, or not made from the file as it is
+    now: other time stamp), and the tomogram file names. Sources: <raw_dir>/<name> and <raw_dir>/even|odd/<name>."""
+    names = sorted(set(os.path.basename(f) for x in patterns for f in glob.glob(os.path.join(work, raw_dir, x))))
+    jobs = []
+    for n in names:
+        for sub in ('', 'even', 'odd'):
+            s = os.path.join(work, raw_dir, sub, n)
+            if not os.path.isfile(s):
+                continue
+            d = os.path.join(work, FIRST_DIR, sub, n)
+            if not os.path.isfile(d) or os.path.getmtime(d) != os.path.getmtime(s):
+                jobs.append((s, d))
+    return jobs, names
+
+
+def run_first(work, raw_dir, patterns, say):
+    """Destripe the tomograms of raw_dir and their even/odd halves into FIRST_DIR (see the module text). Returns an
+    exit code (1 if any file failed: then nothing should be denoised from a half-made folder)."""
+    jobs, names = first_todo(work, raw_dir, patterns)
+    if not names:
+        say('ERROR: destripe: no tomograms %s in %s' % (' '.join(patterns), os.path.join(work, raw_dir)))
+        return 1
+    if not jobs:
+        say('destripe: the %d tomograms (and their halves) are up to date in %s/' % (len(names), FIRST_DIR))
+        return 0
+    say('destripe before denoising: %d files (tomograms and even/odd halves) %s/ -> %s/' % (len(jobs), raw_dir,
+                                                                                         FIRST_DIR))
+    t0, bad = time.time(), 0
+    for i, (s, d) in enumerate(jobs, 1):
+        rel = os.path.relpath(s, os.path.join(work, raw_dir))
+        try:
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            band, sd = destripe_file(s, d, keep_time=True)
+        except Exception as e:
+            say('    %s: FAILED (%s)' % (rel, e))
+            bad += 1
+            continue
+        say('    [%d/%d] %s  band strength %.1f%% of the tomogram std' % (i, len(jobs), rel, 100 * band / (sd or 1)))
+    say('destripe: %d of %d done in %.1f min' % (len(jobs) - bad, len(jobs), (time.time() - t0) / 60))
+    return 1 if bad else 0
 
 
 def why_not(work, src):

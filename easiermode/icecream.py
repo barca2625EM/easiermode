@@ -145,7 +145,7 @@ def angles_from_xml(xml_path):
 
 def write_angles(work, raw_dir, names, d=DIR):
     """<work>/icecream/angles/<TS>.tlt for each tomogram file name. Returns {name: path}, [(name, problem)]."""
-    xml_dir = os.path.dirname(os.path.join(work, raw_dir).rstrip(os.sep))      # warp_tiltseries/
+    xml_dir = os.path.join(work, 'warp_tiltseries')       # also when the halves are read from another folder
     out = os.path.join(work, d, 'angles')
     os.makedirs(out, exist_ok=True)
     paths, bad = {}, []

@@ -133,6 +133,8 @@ def cmd_post(args):
             cfg['segment']['features'] = [f for f in args.features.replace(',', ' ').split() if f]
         if args.segment_input:
             cfg['segment']['input'] = args.segment_input
+    if args.destripe_first is not None:         # for this run only
+        cfg['denoise'] = dict(cfg.get('denoise') or {}, destripe_first=args.destripe_first)
     ts = args.ts
     if args.best:
         from .status import best_tomograms
@@ -434,6 +436,12 @@ def build_parser():
                    choices=['raw', 'denoised', 'n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'],
                    help='segment in this run the raw tomograms, or those of one denoise method (denoised = the first '
                         'method); output segmented/ for raw, segmented_<method>/ otherwise (default: segment.input)')
+    s.add_argument('--destripe-first', dest='destripe_first', action='store_true', default=None,
+                   help='remove horizontal bands from the tomograms and their even/odd halves BEFORE denoising '
+                        '(-> recon_destripe_first/); output then denoised_<method>_destripe_first/ (default: '
+                        'denoise.destripe_first)')
+    s.add_argument('--no-destripe-first', dest='destripe_first', action='store_false',
+                   help='denoise Warp\'s tomograms as they are, for this run')
     s.add_argument('--apply', action='store_true', help='actually run the switched-on stages')
     s.set_defaults(func=cmd_post)
 

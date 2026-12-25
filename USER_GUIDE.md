@@ -189,8 +189,14 @@ curtains (thickness ripples across the tilt axis), which are at the same Y in ev
 `denoised_<method>_destriped/` (`--input raw` for the reconstructions -> `raw_destriped/`); with
 `destripe: true` under `denoise:` it runs after every denoising. CPU only, about 1 min per tomogram. It removes only
 what is the same in every Z slice, long along X (a band may be stronger on one side) and smooth (nothing finer than
-about 20 nm), so it adds nothing; membranes, myelin layers and axons stay. Destriping the halves before denoising
-was tried too (cow brain, 2026-12-25): no visible gain over destriping the denoised tomograms.
+about 20 nm), so it adds nothing; membranes, myelin layers and axons stay.
+Or destripe BEFORE denoising: "Destripe first" (Project tab under Denoise, or the Post tab; `destripe_first: true`
+under `denoise:`, or `easiermode post --destripe-first`) removes the bands from the tomograms and their even/odd
+halves (-> `recon_destripe_first/`, a few s per file) and denoises those into `denoised_<method>_destripe_first/`
+(cryocare_icecream: also `denoised_cryocare_destripe_first/` and `cryocare_halves_destripe_first/`). These names
+never meet `denoised_<method>/` or `<folder>_destriped/`, so the results stay apart. The cryoCARE / IceCream models
+are used as they are (cow brain, 2026-12-25: the old model on destriped halves looked the same as a model retrained
+on them, and both about the same as destriping after denoising).
 Only some tomograms have bands? Look at them in the Tomograms tab: in the large view of a denoised version
 (shown first, or beside the reconstruction; a menu picks one when several are shown),
 "Destripe this" writes only that tomogram to `denoised_<method>_destriped/` (about 1 min; the tomogram itself is not

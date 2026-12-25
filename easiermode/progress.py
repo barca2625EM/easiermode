@@ -276,7 +276,8 @@ def snapshot_values(cfg):
     return {'full': full,
             'ma': {'mode': str((cfg.get('missalignment') or {}).get('mode', 'off'))},
             'tomo': {'thickness': acq.get('thickness'), 'tomo_apix': rec.get('tomo_apix')},
-            'post': {'denoise': pick('denoise', ('enabled', 'method', 'tta', 'cryocare_train', 'icecream_train', 'icecream_iterations', 'cryocare_full')),
+            'post': {'denoise': pick('denoise', ('enabled', 'method', 'tta', 'cryocare_train', 'icecream_train', 'icecream_iterations', 'cryocare_full',
+                                                 'destripe_first')),
                      'segment': pick('segment', ('enabled', 'features', 'input', 'tta'))}}
 
 

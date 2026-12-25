@@ -102,10 +102,11 @@ def test_post_commands(tmp_path):
     w = str(tmp_path)
     conf = '%s/easiermode.yaml' % w
     assert gui.post_check(w, _post()) == []
-    assert gui.post_commands(w, _post()) == ['easiermode post --config %s --method cryocare --denoise --no-segment' % conf]
+    assert gui.post_commands(w, _post()) == ['easiermode post --config %s --method cryocare --denoise --no-destripe-first '
+                                             '--no-segment' % conf]
     c = gui.post_commands(w + '/', _post(p_method='cryocare_icecream', p_segment=True, p_features='membrane, actin',
                                          p_destripe=True, p_which='best'))
-    assert c == ['easiermode post --config %s --method cryocare_icecream --denoise --segment --features '
+    assert c == ['easiermode post --config %s --method cryocare_icecream --denoise --no-destripe-first --segment --features '
                  'membrane,actin --segment-input denoised --best 5' % conf,
                  'easiermode destripe --config %s --method cryocare_icecream' % conf]
     c = gui.post_commands(w, _post(p_denoise_on=False, p_segment=True, p_seg_input='raw', p_which='list',

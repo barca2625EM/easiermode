@@ -66,6 +66,7 @@ DEFAULTS = {'src': '', 'work': '', 'apix': '0.925', 'dose': '', 'tilt_axis': str
 DEFAULTS.update({'adv:' + a[0]: a[1] for a in cfgmod.ADVANCED})   # the Advanced card (easiermode run --set)
 DEFAULTS['adv_loaded'] = ''        # advanced keys the loaded project had set to a non-default value
 DEFAULTS.update({'seg_input': 'raw', 'seg_input_loaded': ''})   # segment.input: raw or a denoise method
+DEFAULTS.update({'ds_first': False, 'ds_first_loaded': False})  # denoise.destripe_first
 
 
 def without_doubles(methods):
@@ -261,6 +262,8 @@ def commands(v):
     si, was = v.get('seg_input') or 'raw', v.get('seg_input_loaded') or 'raw'
     if v['segment'] and (si != 'raw' or was != 'raw'):
         a += ['--set', q('segment.input=%s' % si)]
+    if v.get('ds_first') or v.get('ds_first_loaded'):
+        a += ['--set', 'denoise.destripe_first=%s' % ('true' if v.get('ds_first') else 'false')]
     loaded = set(filter(None, str(v.get('adv_loaded', '')).split(',')))
     for key, default, _, _, _ in cfgmod.ADVANCED:      # only what differs from the default (or was set before)
         val = str(v.get('adv:' + key, default)).strip()
@@ -301,6 +304,7 @@ def from_config(path):
     feats = s.get('features') or ['membrane']
     v['features'] = ','.join(map(str, feats)) if isinstance(feats, (list, tuple)) else str(feats)
     v['seg_input'] = v['seg_input_loaded'] = str(s.get('input') or 'raw').strip().lower()
+    v['ds_first'] = v['ds_first_loaded'] = str(d.get('destripe_first')).strip().lower() in ('true', 'yes', 'on', '1')
     loaded = []
     for key, default, _, _, _ in cfgmod.ADVANCED:
         sec, k = key.split('.', 1)
@@ -328,7 +332,7 @@ def from_config(path):
 
 POST_DEFAULTS = {'p_denoise_on': True, 'p_method': 'cryocare', 'p_segment': False, 'p_features': 'membrane',
                  'p_seg_input': 'denoised', 'p_which': 'all', 'p_best': '5', 'p_ts': '', 'p_destripe': False,
-                 'p_level': False, 'p_level_on': 'raw', 'p_level_both': False}
+                 'p_level': False, 'p_level_on': 'raw', 'p_level_both': False, 'p_destripe_first': False}
 METHODS = DENOISE[1:]
 TS_RE = re.compile(r'^[A-Za-z0-9_.*?\[\]-]+$')
 
@@ -353,6 +357,8 @@ def post_check(work, p):
         bad.append('nothing to do: tick Denoise, Segment, Destripe or Level')
     if (p['p_denoise_on'] or p['p_destripe']) and not method_text(p['p_method']):
         bad.append('denoise: tick at least one method')
+    if p.get('p_destripe_first') and not p['p_denoise_on']:
+        bad.append('"Destripe first" works with "Denoise now": tick it too, or untick "Destripe first"')
     if p['p_segment'] and not split_features(p['p_features']):
         bad.append('segmentation: tick at least one feature')
     si = p.get('p_seg_input') or 'denoised'
@@ -384,6 +390,8 @@ def post_commands(work, p):
     ms = method_text(p['p_method']) or ['cryocare']
     a = ['easiermode', 'post', '--config', conf, '--method', ','.join(ms)]
     a += ['--denoise'] if p['p_denoise_on'] else ['--no-denoise']
+    if p['p_denoise_on']:
+        a += ['--destripe-first'] if p.get('p_destripe_first') else ['--no-destripe-first']
     if p['p_segment']:
         a += ['--segment', '--features', ','.join(split_features(p['p_features'])), '--segment-input',
               p['p_seg_input']]
@@ -963,12 +971,15 @@ def main(work=None):
         text=MISSALIGN_HELP.get(var['missalignment'].get(), '')))
     ttk.Label(cp, text='Denoise').grid(row=2, column=0, sticky='nw', pady=2)
     method_picker(cp, var['denoise']).grid(row=2, column=1, columnspan=3, sticky='w', pady=2)
-    ttk.Label(cp, text='Segmentation').grid(row=3, column=0, sticky='nw', pady=(6, 2))
+    ttk.Checkbutton(cp, text='Destripe first: remove horizontal bands (e.g. FIB curtains) from the tomograms and '
+                             'their halves before denoising (-> denoised_<method>_destripe_first/)',
+                    variable=var['ds_first']).grid(row=3, column=1, columnspan=3, sticky='w')
+    ttk.Label(cp, text='Segmentation').grid(row=4, column=0, sticky='nw', pady=(6, 2))
     ttk.Checkbutton(cp, text='Segment these features (as many as you like):', variable=var['segment']).grid(
-        row=3, column=1, columnspan=3, sticky='w', pady=(6, 2))
-    feature_picker(cp, var['features']).grid(row=4, column=1, columnspan=3, sticky='w')
+        row=4, column=1, columnspan=3, sticky='w', pady=(6, 2))
+    feature_picker(cp, var['features']).grid(row=5, column=1, columnspan=3, sticky='w')
     seg_row, seg_later = seg_on_row(cp, var['seg_input'], lambda: method_text(var['denoise'].get()))
-    seg_row.grid(row=5, column=1, columnspan=3, sticky='w', pady=(4, 0))
+    seg_row.grid(row=6, column=1, columnspan=3, sticky='w', pady=(4, 0))
     var['denoise'].trace_add('write', seg_later)
     _, cv = card(pbody, 'Advanced', folded=True)
     ttk.Label(cv, text='Change only if you know why; the defaults are the tested ones. Saved in the project\'s '
@@ -1228,6 +1239,9 @@ def main(work=None):
     method_picker(cn, var['p_method'], allow_off=False).pack(anchor='w', pady=(2, 0))
     ttk.Checkbutton(cn, text='Denoise now (output denoised_<method>/; tomograms already there are kept)',
                     variable=var['p_denoise_on']).pack(anchor='w', pady=(4, 0))
+    ttk.Checkbutton(cn, text='Destripe first: remove horizontal bands from the tomograms and their halves, then '
+                             'denoise those (CPU, a few s per file; -> denoised_<method>_destripe_first/)',
+                    variable=var['p_destripe_first']).pack(anchor='w')
     ttk.Checkbutton(cn, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
                              '-> denoised_<method>_destriped/)', variable=var['p_destripe']).pack(anchor='w')
     _, cs = card(qbody, 'Segment')

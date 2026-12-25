@@ -13,6 +13,9 @@ right after a successful reconstruction; `easiermode post` runs them alone on ex
              -> <work>/denoised_<method>/
              Several methods (denoise.method: [icecream, cryocare_icecream] or --method icecream,iso): run one
              after the other, each into its own denoised_<method>/; segment (input: denoised) uses the first.
+             denoise.destripe_first: the bands are removed from the tomograms and their halves first
+             (easiermode/destripe.py run_first -> recon_destripe_first/), and the output is
+             denoised_<method>_destripe_first/.
   segment    GPU: easymode segment <features> on the raw tomograms (segment.input: raw) -> <work>/segmented/, or on
              the tomograms of one denoise method (segment.input: cryocare, ...; denoised = the first method)
              -> <work>/segmented_<method>/, so segmentations of different inputs do not overwrite each other
@@ -41,7 +44,7 @@ TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
 SEGMENT_INPUTS = ('raw', 'denoised') + DENOISE_METHODS
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
                     'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None,
-                    'destripe': False, 'cryocare_full': True}
+                    'destripe': False, 'destripe_first': False, 'cryocare_full': True}
 SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
                     'tta': 2, 'overwrite': False}
 
@@ -129,7 +132,14 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     d['method'] = d['methods'][0]               # one method per run of the stages; plan() makes one per method
     if len(d['methods']) > 1:
         d['output'] = None                      # several methods: each into its own denoised_<method>/
-    d['output'] = d['output'] or 'denoised_%s' % d['method']
+    d['destripe_first'] = _bool(d['destripe_first'], 'denoise.destripe_first')
+    d['output'] = str(d['output'] or 'denoised_%s' % d['method']).rstrip(os.sep)
+    d['halves_dir'] = chain.HALVES
+    if d['destripe_first']:                     # own names: never mixed with results made without it
+        from .destripe import FIRST_SUFFIX
+        if not d['output'].endswith(FIRST_SUFFIX):
+            d['output'] += FIRST_SUFFIX
+        d['halves_dir'] += FIRST_SUFFIX
     d['overwrite'] = _bool(d['overwrite'], 'denoise.overwrite')
     d['destripe'] = _bool(d['destripe'], 'denoise.destripe')
     d['cryocare_full'] = _bool(d['cryocare_full'], 'denoise.cryocare_full')
@@ -213,7 +223,15 @@ def segment_input_dir(p):
         return p['seg_from']['output']
     if p['denoise']['enabled'] and p['denoise']['method'] == src:
         return p['denoise']['output']
-    return existing_denoised(p['work'], src)
+    return existing_denoised(p['work'], _with_first(p, src))
+
+
+def _with_first(p, method):
+    """method, or method + '_destripe_first' when denoise.destripe_first is on (its denoised_ folder)."""
+    if p['denoise'].get('destripe_first'):
+        from .destripe import FIRST_SUFFIX
+        return method + FIRST_SUFFIX
+    return method
 
 
 def segment_command(p, gpus, pattern=None):
@@ -339,20 +357,24 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
     made_now = set(made or p['denoise']['methods']) if p['denoise']['enabled'] else set()
     if chain.METHOD in made_now and p['denoise'].get('cryocare_full', True):
         made_now.add('cryocare')                # cryocare_icecream also writes denoised_cryocare/
-    if g['enabled'] and g['source'] and g['source'] not in made_now \
-            and _count(work, existing_denoised(work, g['source']), p['patterns']) == 0:
+    seg_dir = existing_denoised(work, _with_first(p, g['source'])) if g['source'] else None
+    if g['enabled'] and g['source'] and g['source'] not in made_now and _count(work, seg_dir, p['patterns']) == 0:
         problems.append('segment on %s: %s/ has no tomograms and this run does not denoise with %s; tick %s under '
-                        'denoise, or segment the raw tomograms' % (g['source'], existing_denoised(work, g['source']),
-                                                                  g['source'], g['source']))
+                        'denoise, or segment the raw tomograms' % (g['source'], seg_dir, g['source'], g['source']))
     gpus = p['gpu_list'] or [0]
     if first:
         log('After reconstruction (optional stages, switch in easiermode.yaml or with --denoise/--segment):')
         log('    [validate  RUN ] easiermode validate --apply   (light; writes %s/validation/)' % work)
+    d = p['denoise']
+    if d['enabled'] and d['destripe_first'] and first:
+        from .destripe import FIRST_DIR
+        log('    [destripe  RUN ] before denoising: the tomograms and their even/odd halves %s/ -> %s/ (CPU, a few s '
+            'each; float32: up to 2x the size of the tomograms; %s/ is not changed)' % (p['raw_dir'], FIRST_DIR,
+                                                                                     p['raw_dir']))
     if p.get('skipped') and first:
         log('    (skipped: %d tilt series marked "exclude" in %s: %s)' % (
             len(p['skipped']), os.path.join(work, 'tomogram_choice.txt'),
             ', '.join(p['skipped'][:6]) + (' ...' if len(p['skipped']) > 6 else '')))
-    d = p['denoise']
     if is_cc:
         m = d['method']
         names, missing = tm.tomograms(work, p['raw_dir'], p['patterns'])
@@ -401,8 +423,10 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         if n_done and not d['overwrite']:
             warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
     elif d['enabled']:
+        from .destripe import FIRST_DIR
         for x in p['patterns']:
-            log('    [denoise   RUN ] %s' % denoise_command(p, gpus, x))
+            log('    [denoise   RUN ] %s' % denoise_command(dict(p, raw_dir=FIRST_DIR) if d['destripe_first'] else p,
+                                                           gpus, x))
         log('                     method %s, output %s/, %s' % (
             d['method'], d['output'], 'existing files overwritten' if d['overwrite'] else 'existing files kept'))
         if d['output'] != d['asked_output']:
@@ -426,8 +450,8 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
         if is_chain:
-            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves) + about 2-3 min per tomogram (cryoCARE alone, denoised_cryocare/; denoise.cryocare_full); '
-                '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves) + about 2-3 min per tomogram (cryoCARE alone, %s/; denoise.cryocare_full); '
+                '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, chain.cc_output(p), icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
         elif is_cc and p['denoise']['method'] == 'icecream':
             log('    cost: GPU %s; %s; segment about 1-3 min per tomogram per feature (%d tomograms now)'
                 % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
@@ -485,6 +509,7 @@ def _run_one(cfg, p, log_path):
         rc_val = run_validate(cfg, apply=True, show=10)
         if rc_val not in (0, None):
             print('WARNING: validate ended with code %s (the tomograms are not affected; continuing)' % rc_val)
+    dp = p      # what the denoiser reads: Warp's tomograms, or the destriped copies (denoise.destripe_first)
     if not (p['denoise']['enabled'] or p['segment']['enabled']):
         return 0
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None
@@ -500,6 +525,15 @@ def _run_one(cfg, p, log_path):
     gpus = p['gpu_list']
     rc = 0
     try:
+        if p['denoise']['enabled'] and p['denoise']['destripe_first']:
+            from .destripe import FIRST_DIR, run_first
+            runner.say('')
+            runner.say('==== destripe: before denoising, %s/ (and even/odd) -> %s/ (CPU) ====' % (p['raw_dir'],
+                                                                                              FIRST_DIR))
+            if run_first(work, p['raw_dir'], p['patterns'], runner.say):
+                runner.say('ERROR: destripe before denoising did not finish; denoise is not started.')
+                return 1
+            dp = dict(p, raw_dir=FIRST_DIR)
         if is_cc:
             runner.say('')
             m = p['denoise']['method']
@@ -510,7 +544,7 @@ def _run_one(cfg, p, log_path):
             cc = Runner(work, log_path, [p['cc_env']], conda_sh)
             cc.env = runner.env
             try:
-                code = tm.run(p, cc, gpus or [0]) if tm is icecream else tm.run(p, cc, (gpus or [0])[0])
+                code = tm.run(dp, cc, gpus or [0]) if tm is icecream else tm.run(dp, cc, (gpus or [0])[0])
             finally:
                 cc.close()
             n = _count(work, d['output'], p['patterns'])
@@ -529,7 +563,7 @@ def _run_one(cfg, p, log_path):
             ic = Runner(work, log_path, [p['ic_env']], conda_sh)
             cc.env = ic.env = runner.env
             try:
-                code = chain.run(p, cc, ic, gpus or [0])
+                code = chain.run(dp, cc, ic, gpus or [0])
             finally:
                 cc.close()
                 ic.close()
@@ -550,7 +584,7 @@ def _run_one(cfg, p, log_path):
                     d['output'] = out
             code = 0
             for x in p['patterns']:
-                code = code or runner.run(denoise_command(p, gpus, x))[0]
+                code = code or runner.run(denoise_command(dp, gpus, x))[0]
             n = _count(work, p['denoise']['output'], p['patterns'])
             runner.say('denoised tomograms in %s/: %d' % (p['denoise']['output'], n))
             if code or n == 0:
