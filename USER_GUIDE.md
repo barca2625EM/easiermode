@@ -506,6 +506,8 @@ XZ); the mouse wheel zooms in (all pictures together, full resolution), drag mov
 "Average" sets how many slices each XY picture is the mean of (1 to 51, default 5; the line next to it gives the
 slab thickness in nm; `[` and `]` change it): more slices = less noise, so thin layers such as myelin stand out,
 but things thinner than the slab blur together (the GIF below uses the same number);
+"Play" next to the Z slider runs through Z and back (about 33 pictures each way, 0.12 s apart; Space starts and
+stops it, Up / Down or the slider stop it);
 "Save GIF..." writes a looping GIF through Z (all versions side by side when comparing) to `<work>/gifs/`, e.g.
 for a talk. Untick "keep" for the bad ones: they
 are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. Need disk space? Its "Tidy up" card

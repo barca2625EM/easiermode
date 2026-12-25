@@ -23,6 +23,8 @@ from . import tomoview as tv
 
 CELL = 220          # thumbnail size (px)
 MAX_PANELS = 5      # versions side by side in the large view
+PLAY_FRAMES = 33    # Play: about this many pictures from bottom to top (12 slices apart for 400 slices)
+PLAY_MS = 120       # Play: time per picture (as the GIFs)
 DEPTHS = (1, 3, 5, 7, 11, 15, 21, 31, 51)   # Average: slices per XY picture
 MAX_DEPTH = 201
 SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
@@ -540,6 +542,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         scale.set(zvar.get())
         scale.pack(side='left', fill='x', expand=True, padx=6)
         tk.Label(zrow, textvariable=ztxt, width=12, bg='white').pack(side='left')
+        play_btn = ttk.Button(zrow, text='Play', width=6, command=lambda: toggle_play())
+        play_btn.pack(side='left', padx=(0, 6))
         tk.Label(zrow, textvariable=ztext, width=10, fg='#4C7DF0', bg='white').pack(side='left')
         drow = tk.Frame(left, bg='white')                # average: each XY picture the mean of n slices
         drow.pack(fill='x')
@@ -729,6 +733,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         tk.Label(right, text='Z slider or Up / Down keys: scroll through the XY slices%s. Mouse wheel on the picture: '
                              'zoom in / out (up to 8x, full resolution); drag: move; double-click: whole picture. '
                              'Average: each picture is the mean of that many slices (more = less noise, thicker slab; 1 = one slice). '
+                             'Play: through Z and back (Space; Up / Down or the slider stop it). '
                              'Keys: Left / Right = previous / next tomogram, Esc = close.'
                              % (' (all pictures, same height and zoom)' if multi else ''),
                  font=SMALL, fg=GRAY, bg='white', wraplength=760 if multi else 500,
@@ -757,7 +762,43 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         destripe_row(top, right, ts, path, shown, cmps, reopen)
 
         def zstep(d):
+            stop_play()
             scale.set(min(nz - 1, max(0, int(float(scale.get())) + d)))
+
+        # -- Play: through Z and back, as the GIFs (about PLAY_FRAMES pictures each way, PLAY_MS apart) --
+        play = {'job': None, 'dir': 1}
+
+        def play_tick():
+            play['job'] = None
+            if not top.winfo_exists():
+                return
+            step = max(1, nz // PLAY_FRAMES)
+            z = int(float(scale.get())) + play['dir'] * step
+            if z >= nz - 1 or z <= 0:                    # turn round at the ends
+                play['dir'] = -play['dir']
+                z = max(0, min(nz - 1, z))
+            scale.set(z)
+            draw()
+            play['job'] = top.after(PLAY_MS, play_tick)
+
+        def toggle_play():
+            if play['job']:
+                stop_play()
+                return
+            if len(refs['vols']) < len(panels):
+                smooth.set('Play: still reading the tomogram%s; it plays smoothly once that is done.'
+                           % ('s' if multi else ''))
+            play_btn.config(text='Pause')
+            play['job'] = top.after(10, play_tick)
+
+        def stop_play():
+            if play['job']:
+                top.after_cancel(play['job'])
+                play['job'] = None
+            if top.winfo_exists():
+                play_btn.config(text='Play')
+        scale.bind('<ButtonPress-1>', lambda e: stop_play(), add='+')
+        top.bind('<space>', lambda e: e.widget is not dbox and toggle_play())
         top.bind('<Up>', lambda e: zstep(1))
         top.bind('<Down>', lambda e: zstep(-1))
         top.bind('<Left>', lambda e: go(-1))
@@ -853,7 +894,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         name = os.path.basename(path)
         lab = rel + '_destriped'
         say = tk.StringVar()
-        b = ttk.Button(row, text='Destripe' if menu else 'Destripe this (%s)' % tv.short(shown))
+        b = ttk.Button(row, text='Destripe' if menu else 'Destripe this (%s)' % tv.short(shown)
+                       if shown.startswith('denoised_') else 'Destripe this')
         b.pack(side='left')
         if menu:
             ttk.Combobox(row, textvariable=menu[1], values=menu[0], state='readonly', width=26).pack(side='left',
