@@ -94,6 +94,7 @@ def seg_folder(choice, methods=()):
     m = (list(methods) or ['?'])[0] if choice == 'denoised' else choice
     return 'segmented/' if choice in ('', 'raw') else 'segmented_%s/' % m
 AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode status at most every 2 min (it lists folders)
+STEP_REFRESH_S = 30           # and when a run in this window starts a new step (at most this often)
 
 # WarpTools / AreTomo3 progress counters ('30/5530, 03:35:41 remaining', '110/110, 3 failed, 00:00 remaining',
 # '10/5530, previous metadata found for 0'), each ending in \r: shown as one line above the output box, not in it
@@ -777,7 +778,9 @@ def main(work=None):
 
         def refresh():
             work = var['work'].get().strip()
-            if st['busy'] or not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
+            if st['busy']:                             # one reading at a time; the list stays as it is
+                return
+            if not work or not os.path.isfile(os.path.join(work, 'easiermode.yaml')):
                 st['rows'] = None
                 st['msg'] = 'No project in the working folder yet' if work else 'Give the working folder'
                 draw()
@@ -820,9 +823,18 @@ def main(work=None):
             if c is None:
                 return False
             hide = c.feed(line, time.time())
-            if hide or STEP_RE.match(line.strip()):
+            new_step = STEP_RE.match(line.strip()) or POST_RE.match(line.strip())
+            if hide or new_step:
                 root.after(0, clock_show)
+            if new_step:                               # a new step: the list of stages again (the project and
+                root.after(0, step_refresh)            # its settings may exist only now, e.g. after init / link)
             return hide
+
+        def step_refresh():
+            now = time.time()
+            if not st['rows'] or now - st.get('step_refreshed', 0) >= STEP_REFRESH_S:   # none yet: at once
+                st['step_refreshed'] = now
+                refresh()
 
         def clock_stop(code):
             c = st['clock']
@@ -830,6 +842,7 @@ def main(work=None):
                 st['clock_text'] = c.finished(time.time(), code)
             st['clock'] = None
             draw()
+            root.after(500, refresh)                   # the stages as the run left them
 
         def tick():
             if st['follow']:
