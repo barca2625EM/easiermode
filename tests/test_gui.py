@@ -186,6 +186,14 @@ def test_run_clock_headline_and_pretty_stage():
     assert c.headline() == 'Step 6 of 6  ·  recon'
     c.feed('STEP 1/8  motion + CTF (fs_motion_and_ctf)   (10:00:00)', 2.0)
     assert c.headline() == 'Reconstruction step 1 of 8  ·  motion + CTF (fs_motion_and_ctf)'
+    c.feed('  38/38', 3.0)
+    c.feed('==== segment: membrane, microtubule ====', 4.0)            # after the tomograms: not 'step 8 of 8'
+    assert c.headline() == 'After the reconstruction  ·  segment: membrane, microtubule'
+    assert 'segment: membrane' in c.text(5.0) and '38 of 38' not in c.text(5.0)
+    c.feed('==== denoise: cryoCARE (cryocare env only, warp env removed from PATH) ====', 6.0)
+    assert c.headline() == 'After the reconstruction  ·  denoise: cryoCARE'
+    assert gui.overall([('a', 'done', '', 100)] * 10 + [('s', 'running', '', 95)]) == 99   # not rounded up to 100
+    assert gui.overall([('a', 'done', '', 100)] * 2) == 100
     assert pretty_stage('2 ts_import (tomostar)') == 'Tilt-series import'
     assert pretty_stage('denoise (iso)') == 'Denoise (iso)'
     assert pretty_stage('segment') == 'Segmentation'

@@ -100,6 +100,7 @@ AUTO_REFRESH_S = 120          # progress at the bottom of the tabs: easiermode s
 COUNTER_RE = re.compile(r'^\s*(\d+)/(\d+)((?:,\s*(?:\d+ failed|[\d:]+ remaining|previous metadata found for \d+))*)\s*$')
 REMAINING_RE = re.compile(r'(?:(\d+):)?(\d+):(\d+) remaining')
 STEP_RE = re.compile(r'^(?:==+\s*)?(easiermode run: step|STEP) (\d+)/(\d+)\s+(.+?)(?:\s+\(\d\d:\d\d:\d\d\))?\s*$')
+POST_RE = re.compile(r'^==== (validate|denoise|destripe|segment)\b:?\s*(.*?)\s*====\s*$')  # stages after the tomograms
 
 
 def fmt_dur(s):
@@ -118,6 +119,7 @@ class RunClock:
     def __init__(self, now):
         self.start = now
         self.outer = self.inner = None          # (i, n, name): 'easiermode run: step i/n', recon 'STEP i/n'
+        self.post = None                        # 'segment: membrane' etc.: a stage after the reconstruction
         self.step_start = now
         self.count = None                       # (done, total, failed, remaining s or None, when)
 
@@ -129,6 +131,13 @@ class RunClock:
                 self.inner = step
             else:
                 self.outer, self.inner = step, None
+            self.post = None
+            self.step_start, self.count = now, None
+            return False
+        m = POST_RE.match(line.strip())
+        if m:
+            what = re.sub(r'\s*\(.*$', '', m.group(2))      # without '(easymode env only, ...)'
+            self.post = m.group(1) + (': ' + what if what else '')
             self.step_start, self.count = now, None
             return False
         m = COUNTER_RE.match(line)
@@ -147,6 +156,8 @@ class RunClock:
             return ''
         where = ' > '.join('%s %d/%d %s' % (k, s[0], s[1], s[2]) for k, s in (('run step', self.outer),
                                                                                  ('step', self.inner)) if s)
+        if self.post:
+            where = ' > '.join(x for x in ('run step %d/%d %s' % self.outer if self.outer else '', self.post) if x)
         parts = ['Now: %s.' % where]
         c = self.count
         if c:
@@ -166,6 +177,8 @@ class RunClock:
 
     def headline(self):
         """Short title of where the run is, e.g. 'Reconstruction step 1 of 8  ·  motion + CTF' ('' before a step)."""
+        if self.post:
+            return 'After the reconstruction  ·  %s' % self.post
         if self.inner:
             return 'Reconstruction step %d of %d  ·  %s' % self.inner
         if self.outer:
@@ -452,7 +465,10 @@ def pretty_stage(stage):
 def overall(rows):
     """Overall percent over the stages that are not skipped (None if nothing to count)."""
     use = [r[3] for r in rows if r[1] != 'skipped' and r[3] is not None]
-    return round(sum(use) / float(len(use))) if use else None
+    if not use:
+        return None
+    o = int(sum(use) / float(len(use)))            # down: 100 only when everything is
+    return o if all(x >= 100 for x in use) or o < 100 else 99
 
 
 def output_rows(work, skip=()):
