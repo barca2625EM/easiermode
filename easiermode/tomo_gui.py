@@ -98,7 +98,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     obox.bind('<<ComboboxSelected>>', lambda e: show())
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
     ttk.Button(row2, text='Maps (SerialEM)...', command=lambda: open_maps()).pack(side='left', padx=(6, 0))
-    ttk.Button(row2, text='Refresh', command=lambda: check_new()).pack(side='left', padx=(6, 0))
+    ttk.Button(row2, text='Refresh', command=lambda: check_new(force=True)).pack(side='left', padx=(6, 0))
 
     def project_src():
         from .map_gui import project_src as ps
@@ -229,6 +229,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         st['srcs'] = srcs
         st['vers'] = tv.versions(w)
         st['sig'] = signature(w)
+        st['fstate'] = file_state()
         updated.set('')
         sbox['values'] = [s for s, _ in srcs]
         if svar.get() not in sbox['values']:
@@ -253,25 +254,63 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                 out.append((rel, None))
         return tuple(out)
 
-    def check_new(*a):
-        """New tomograms since the lists were read (a denoising or destripe finished, a new version appeared)?
-        Then read the lists again, keeping the scroll position. Only when asked: the tab is opened, the Refresh
-        button, a Run / Post of this window finished, the large view's version menu is opened. No timer."""
+    def file_state():
+        """{version: {tilt series: (modification time, size)}} of the lists read now: also sees a tomogram that
+        was written again under the same name (a remade or re-denoised one)."""
+        out = {}
+        for lab, d in st['vers'].items():
+            out[lab] = {}
+            for ts, p in d.items():
+                try:
+                    s_ = os.stat(p)
+                    out[lab][ts] = (s_.st_mtime, s_.st_size)
+                except OSError:
+                    out[lab][ts] = None
+        return out
+
+    def check_new(*a, force=False):
+        """New or changed tomograms since the lists were read (a denoising or destripe finished, a new version
+        appeared, a tomogram was remade)? Then read the lists again, keeping the scroll position. Only when asked:
+        the tab is opened, a Run / Post of this window finished, the large view's version menu is opened (these
+        first look at a few folder times: cheap), or the Refresh button (force: always reads the lists, the
+        validation numbers, keep/exclude and the segmentations again, because folder times are not reliable on a
+        network share; and always says what it found). No timer."""
         w = st['work']
         if not w or not os.path.isdir(w):
+            if force:
+                updated.set('')
+                msg.set('Refresh: open a project first (its working folder above).')
             return
-        sig = signature(w)
-        if sig == st.get('sig'):
+        if not force and signature(w) == st.get('sig'):
             return
+        if force:
+            updated.set('checking ...')
+            root.update_idletasks()
         old = {lab: set(d) for lab, d in st['vers'].items()}
+        old_state = st.get('fstate') or {}
+        old_other = (st.get('metrics'), st.get('choice'), st.get('segs'))
         refresh_lists(w)
+        if force:
+            st['metrics'] = tv.metrics(w)
+            st['choice'] = tv.read_choice(w)
         new = {lab: set(d) for lab, d in st['vers'].items()}
-        if new == old:
+        added = sum(len(new[k] - old.get(k, set())) for k in new)
+        gone = sum(len(old[k] - new.get(k, set())) for k in old)
+        changed = 0
+        ns = st['fstate']                                  # read again by refresh_lists
+        changed = sum(1 for k in ns for t in ns[k] if t in old_state.get(k, {}) and ns[k][t] != old_state[k][t])
+        other = force and (st.get('metrics'), st.get('choice'), st.get('segs')) != old_other
+        if new == old and not changed and not other:
             updated.set('checked %s: nothing new' % time.strftime('%H:%M'))
             return
+        if svar.get() not in sbox['values']:              # the version shown was moved away
+            svar.set(st['srcs'][0][0] if st['srcs'] else '')
         show(keep_scroll=canvas.yview()[0])               # the cells again ("also:" lines), same place
-        added = sum(len(new[k] - old.get(k, set())) for k in new)
-        updated.set('updated %s: %d new tomogram%s' % (time.strftime('%H:%M'), added, '' if added == 1 else 's'))
+        parts = ['%d new tomogram%s' % (added, '' if added == 1 else 's')] if added else []
+        parts += ['%d written again' % changed] if changed else []
+        parts += ['%d gone' % gone] if gone else []
+        parts += ['report / keep / segmentations read again'] if other and not parts else []
+        updated.set('updated %s: %s' % (time.strftime('%H:%M'), ', '.join(parts) or 'lists read again'))
         for f in list(st.get('on_news', [])):
             f()
 
@@ -283,6 +322,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
         st['segs'] = tv.segmentations(w)
         st['sig'] = signature(w)
+        st['fstate'] = file_state()
 
     def set_message(text):
         for c in list(st['cells'].values()):

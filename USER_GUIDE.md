@@ -506,8 +506,10 @@ one level down). "Remove from the list" only takes it out of the list; nothing i
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
-tab again, press "Refresh", or open the "+ add a version" menu, and when a Run / Post of this window ends (it only
-looks at the folders' change times then; nothing runs in the background). The large view's pictures grow and
+tab again, open the "+ add a version" menu, or when a Run / Post of this window ends (these only look at the
+folders' change times; nothing runs in the background). "Refresh" always reads the lists, the validation numbers,
+keep/exclude and the segmentations again (folder times are not reliable on a network share) and says what it found:
+new tomograms, ones written again under the same name (their pictures are made again), ones gone. The large view's pictures grow and
 shrink with its window. Double-click one for a large view; there "+ add a version to compare" puts more versions (for
 example the reconstruction next to two denoising methods, up to 5 pictures) side by side at the same Z, and the
 small x next to a name takes it away again; when easymode segmented this tilt series (`<work>/segmented*/`),
