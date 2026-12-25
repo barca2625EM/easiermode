@@ -562,6 +562,10 @@ These only read; they are fine on a submit node. Read the answer like this:
 - STOP, or a START without an end (time limit, node failure, scancel, Ctrl+C): continue. Workstation or
   interactive GPU session: `easiermode resume --config $P --apply`. HPC: `easiermode sbatch resume --config $P --apply` and submit the
   file it prints (or `--chain 2` and run the printed `bash` line).
+  In the GUI (Project tab), when the window was closed or Stop was pressed during a run: open the project again;
+  the line above the output box says where it stopped and **Continue** runs the same `easiermode resume`. The GUI
+  asks twice before it closes during a run, and it does not open another project while a run goes on in it (its
+  log and progress belong to that project; use a second easiermode window to look at another one).
 - FAIL: an error, not a time limit. `resume` refuses on purpose: read the log around the error (section 6), fix
   it, then `easiermode resume --config $P --force --apply`. `--force` repeats the whole failed stage (for a
   failure in motion + CTF: hours). If `status` shows that stage `done` anyway (all its files are there), start

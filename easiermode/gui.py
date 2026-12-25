@@ -497,6 +497,47 @@ def output_rows(work, skip=()):
     return rows
 
 
+def continue_state(work):
+    """Can `easiermode resume` continue the last run of this project? (True, why) when it stopped part-way (Stop,
+    a closed window, a killed job) in the reconstruction or in the denoise/segment stage of the same run;
+    (False, a note or '') otherwise. Reads only the progress journal and easiermode.yaml."""
+    import socket
+    from . import progress
+    from .recon import _pid_alive, read_lock
+    work = (work or '').strip()
+    conf = os.path.join(work, 'easiermode.yaml')
+    if not work or not os.path.isfile(conf):
+        return False, ''
+    entries = progress.read(work)
+    if not entries:
+        return False, ''
+    lock = read_lock(work)
+    if lock and (lock[1] != socket.gethostname() or _pid_alive(lock[0])):
+        return False, 'a run of this project is going on (computer %s, started %s)' % (lock[1], lock[2])
+    _, last, open_phase, _ = progress.state(entries)
+    if open_phase is None and not (last and last[0] == 'STOP'):
+        return False, ''                                    # finished, failed, or never stopped
+    try:
+        cfg = cfgmod.load(conf)
+    except Exception:
+        return False, ''
+    p = progress.plan(cfg, entries)
+    if p['action'] in ('recon', 'axis+recon'):
+        return True, p['reason']
+    if p['action'] == 'post':
+        inside, post_in_run = False, False                  # was the stopped post part of a whole run?
+        for _, ev, name, _ in entries:
+            if name == 'recon':
+                inside = ev == 'START'
+            elif name == 'post' and ev == 'START':
+                post_in_run = inside
+        if post_in_run:
+            return True, p['reason']
+        return False, ('denoise / segment stopped part-way: press Run in the Post tab again (finished tomograms '
+                       'are kept)')
+    return False, ''
+
+
 def run_status(work, timeout=300):
     """Text of `easiermode status --config <work>/easiermode.yaml` (same Python, no shell)."""
     conf = os.path.join(work, 'easiermode.yaml')
@@ -957,6 +998,7 @@ def main(work=None):
     rb.pack(side='left', padx=8)
     ttk.Label(rrow, text='Dry-run = the plan, changes nothing. Run asks first. On an HPC login node it writes the '
                          'Slurm job for the reconstruction.', style='Hint.TLabel', wraplength=520).pack(side='right')
+    cont_line = ttk.Label(cc, text='', style='Hint.TLabel', wraplength=1100, justify='left')
     out = dark_text(cc, 18)                   # tall enough to read a run's last lines without scrolling
 
     def show_commands():
@@ -1022,6 +1064,7 @@ def main(work=None):
 
     def pstart(cmd, apply):
         out.delete('1.0', 'end')
+        prun['work'] = var['work'].get().strip()
         argv = [sys.executable, '-m', 'easiermode.cli'] + shlex.split(cmd)[1:] + (['--apply'] if apply else [])
 
         def job():
@@ -1067,7 +1110,7 @@ def main(work=None):
         why = failure_reason(text) if code else ''
         if apply:
             psay('\n== finished with exit code %d ==\n' % code)
-            projects.add(var['work'].get().strip())            # it is a project now (Projects tab)
+            projects.add(prun.get('work') or var['work'].get().strip())    # a project now (Projects tab)
             if why:
                 psay('== most likely cause: %s\n== Fix it and press Run again: finished steps are not redone. '
                      '"Copy" copies this box for whoever helps. ==\n' % why)
@@ -1081,6 +1124,7 @@ def main(work=None):
             if why:
                 psay('== most likely cause: %s ==\n' % why)
         prun_btn.config(state='normal' if prun['dry'] else 'disabled')
+        pcont_check()
 
     def pdry():
         c = run_cmd()
@@ -1102,8 +1146,8 @@ def main(work=None):
             v['missalignment'], method_text(v['denoise']),
             len(split_features(v['features'])) if v['segment'] else 0, estimate.where()))
         if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
-                                      'is open; closing the window stops it (finished steps are kept; the same Run '
-                                      'continues).' % (c, '\n'.join(plan), cost)):
+                                      'is open; closing the window stops it (finished steps are kept; "Continue" '
+                                      'goes on later).' % (c, '\n'.join(plan), cost)):
             return
         pstart(c, True)
 
@@ -1114,6 +1158,9 @@ def main(work=None):
             pr.terminate()          # SIGTERM: easiermode stops its child programs and marks the run STOP
 
     def pbusy(b):
+        prun['busy'] = b
+        if b:
+            pcont_btn.config(state='disabled')
         pdry_btn.config(state='disabled' if b else 'normal')
         prun_btn.config(state='disabled')
         pstop_btn.config(state='normal' if b else 'disabled')
@@ -1124,6 +1171,47 @@ def main(work=None):
     prun_btn.pack(side='left', padx=6)
     pstop_btn = ttk.Button(rb, text='Stop', command=pstop, state='disabled')
     pstop_btn.pack(side='left')
+
+    def pcont_check():
+        """Is there a stopped run to continue? Read in the background (a journal and a yaml); shown on the
+        Continue button and the line above the output box."""
+        if prun.get('busy'):
+            return
+        w = var['work'].get().strip()
+
+        def job():
+            try:
+                ok, why = continue_state(w)
+            except Exception as e:      # never break the tab for this
+                ok, why = False, 'could not read the progress journal: %s' % e
+            root.after(0, pcont_show, w, ok, why)
+        threading.Thread(target=job, daemon=True).start()
+
+    def pcont_show(w, ok, why):
+        if w != var['work'].get().strip() or prun.get('busy'):
+            return
+        prun['cont'] = (w, why) if ok else None
+        pcont_btn.config(state='normal' if ok else 'disabled')
+        text = ('The last run stopped part-way (%s). "Continue" goes on from there.' % why) if ok else why
+        cont_line.config(text=text)
+        if text:
+            cont_line.pack(anchor='w', pady=(0, 4), before=out.master)   # out sits in its own frame
+        else:
+            cont_line.pack_forget()
+
+    def pcontinue():
+        c = prun.get('cont')
+        if not c or prun.get('busy'):
+            return
+        w, why = c
+        if not messagebox.askokcancel('Continue?', 'This continues the stopped run of\n%s\n\n%s\n\nIt uses the '
+                                      'GPU(s) like Run and redoes only what is not finished. It runs while this '
+                                      'window is open.' % (w, why)):
+            return
+        pstart('easiermode resume --config %s' % shlex.quote(os.path.join(w, 'easiermode.yaml')), True)
+
+    pcont_btn = ttk.Button(rb, text='Continue', command=pcontinue, state='disabled')
+    pcont_btn.pack(side='left', padx=(6, 0))
 
     # ---------------- Post tab ----------------
     qbody = page('Post: denoise / segment')
@@ -1288,6 +1376,7 @@ def main(work=None):
             pr.terminate()          # SIGTERM: easiermode stops its child programs and marks the run STOP
 
     def set_busy(b):
+        run['busy'], run['work'] = b, var['work'].get().strip() if b else None
         for x in (dry_btn, mk_btn):
             x.config(state='disabled' if b else 'normal')
         run_btn.config(state='disabled')
@@ -1326,8 +1415,13 @@ def main(work=None):
 
     def on_close():
         prs = [x for x in (run['proc'], prun['proc']) if x and x.poll() is None]
-        if prs or setup_busy():
+        if prs or setup_busy() or running_work():         # running_work: also between two commands of a run
             if not messagebox.askokcancel('Quit?', 'A command is still running. Quit and stop it?'):
+                return
+            if not messagebox.askokcancel('Really stop it?', 'Closing the window stops the run NOW.\n\nFinished '
+                                          'steps are kept: open the project again and press "Continue" (Project '
+                                          'tab) to go on from where it stopped.\n\nStop it and close?',
+                                          icon='warning', default='cancel'):
                 return
             for x in prs:
                 x.terminate()
@@ -1362,12 +1456,35 @@ def main(work=None):
             if nb.tab(t, 'text').split(':')[0] == name:
                 return t
 
+    def running_work():
+        """The working folder of a run going on in this window (Project or Post tab), or None."""
+        if prun.get('busy'):
+            return prun.get('work') or '?'
+        if run.get('busy'):
+            return run.get('work') or '?'
+        return None
+
+    def busy_say(what):
+        busy = running_work()
+        if busy:
+            messagebox.showinfo('A run is going on', 'A run of\n%s\nis going on in this window; its log and '
+                                'progress belong to that project, so %s here now.\n\nWait until it ends, or start '
+                                'a second easiermode window for the other project.' % (busy, what))
+        return busy
+
     def open_project(w):
+        busy = running_work()
+        if busy and os.path.abspath(w) != os.path.abspath(busy):
+            busy_say('another project cannot be opened')
+            return
         var['work'].set(w)
         load_existing()
+        pcont_check()
         nb.select(tab_named('Project'))
 
     def new_project():
+        if busy_say('a new project cannot be started'):
+            return
         for k, val in DEFAULTS.items():
             var[k].set(val)
         out.delete('1.0', 'end')
@@ -1383,6 +1500,7 @@ def main(work=None):
             projects_show()
         elif name == 'Project':
             proj_refresh()
+            pcont_check()
         elif name == 'Post':
             on_post_tab()
             post_refresh()
