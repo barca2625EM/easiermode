@@ -20,7 +20,8 @@ window has "Show on map": a map window opens on the finest map the tilt series l
 PACEtomo's View picture of each area, TS_N_tgt_001_view.mrc, on a Search picture of a grid square, where cells are hard
 to see, or on a lamella map, as the lamella was just before its tilt series)
 are laid on the map where the navigator puts them (within about 0.5 um), outlined in blue. They are read only when
-the box is ticked, once per map.
+the box is ticked, once per map, at full size (up to LAY_SIZE), and drawn at the screen's pixels: zoomed in they are
+as sharp as the file, not as coarse as the map under them; zoomed out a smoothly binned copy is used (no aliasing).
 
 Mouse wheel: zoom; drag: move; double-click on the map: whole map; the sliders set the contrast; "Save PNG..."
 writes what is shown (with the markers when they are on). The map files are only read.
@@ -34,10 +35,11 @@ from . import mapfit
 from . import mapview as mv
 
 VIEW_W, VIEW_H = 820, 560
-LAY_SIZE = 1024          # laid pictures (View pictures) are kept binned to this longest side
+LAY_SIZE = 4096          # laid pictures (View pictures) are kept binned to this longest side (K3 View: unbinned)
 LAY = '#7FD1FF'
 MAX_SIZE = 4096          # stitched maps are binned to this longest side; zoomed in, the part shown is read again
 ZOOM_PX = 8              # the most zoom: one pixel of the file is this many screen pixels
+LAY_ZOOM_PX = 4          # with View pictures on: one pixel of the finest of them is up to this many screen pixels
 HAVE, NOT = '#3BB273', '#F2C14E'     # marker colours: tomogram in the project / not (yet)
 PICK = '#FF5A5A'
 
@@ -437,8 +439,15 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             m5, m95 = np.percentile(under[ok], (5, 95))
             g = (m95 - m5) / max(v95 - v5, 1e-6)
             o = m5 - g * v5
+        pyr = [(src, bv)]                          # smoothly binned copies, for zoomed-out views (no aliasing)
+        while min(pyr[-1][0].shape) >= 64:
+            a = pyr[-1][0]
+            h2, w2 = a.shape[0] // 2, a.shape[1] // 2
+            pyr.append((a[:2 * h2, :2 * w2].reshape(h2, 2, w2, 2).mean(axis=(1, 3)), pyr[-1][1] * 2))
+        span = math.hypot(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1])   # its width on the map
         return {'name': os.path.basename(vp), 'src': src, 'bv': bv, 'frm': frmv, 'item': vi, 'mitem': mitem,
-                'mfrm': frm, 'b': b, 'g': g, 'o': o, 'box': (c0, r0, c1, r1), 'corners': corners}
+                'mfrm': frm, 'b': b, 'g': g, 'o': o, 'box': (c0, r0, c1, r1), 'corners': corners, 'pyr': pyr,
+                'px_per_map_px': src.shape[1] / max(span, 1e-6)}
 
     def views_read(gen, key, lays, bad):
         st['lays'] = {key: lays}                    # the pictures of one map in memory
@@ -482,7 +491,8 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         if not lays:
             return crop
         dx, dy = lay_shift()
-        ck = (key, crop.shape, id(lays), dx, dy)
+        hi_ = st.get('hi')
+        ck = (key, crop.shape, id(lays), dx, dy, bool(hi_ and hi_[0] == key))     # map read again since: redo
         if st.get('comp') and st['comp'][0] == ck:
             return st['comp'][1]
         _, x0, y0, cw, ch = key
@@ -500,7 +510,11 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
             jj, ii = np.meshgrid(np.arange(j0, j1), np.arange(i0, i1))
             cols = x0 + (jj + 0.5) * cw / float(C) - 0.5 - dx
             rows = y0 + (ii + 0.5) * ch / float(R) - 0.5 - dy
-            vals, ins = mv.lay(v['src'], v['bv'], v['frm'], v['item'], v['mitem'], v['mfrm'], v['b'], cols, rows)
+            pyr = v.get('pyr') or [(v['src'], v['bv'])]
+            ratio = v.get('px_per_map_px', 1.0) * cw / float(C)        # picture pixels per pixel drawn
+            lv = min(len(pyr) - 1, int(math.log2(ratio))) if ratio >= 2 else 0
+            src, bv = pyr[lv]
+            vals, ins = mv.lay(src, bv, v['frm'], v['item'], v['mitem'], v['mfrm'], v['b'], cols, rows)
             sub = out[i0:i1, j0:j1]
             sub[ins] = np.maximum(vals[ins] * v['g'] + v['o'], 1e-3)
         st['comp'] = (ck, out)
@@ -562,10 +576,14 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         return min(width / float(W), height / float(H)) * st['zoom']
 
     def max_zoom(width, height):
-        """Zoom in until one pixel of the file is ZOOM_PX screen pixels (at least 16x)."""
+        """Zoom in until one pixel of the file is ZOOM_PX screen pixels (at least 16x); with View pictures on,
+        also until one pixel of the finest of them is LAY_ZOOM_PX screen pixels."""
         b = st.get('src', (None, 0, 1))[2]
         H, W = st['img'].shape
-        return max(16.0, ZOOM_PX * b / min(width / float(W), height / float(H)))
+        fit = min(width / float(W), height / float(H))
+        lays = st.get('lays_now') if views_on.get() else None
+        finest = max([v.get('px_per_map_px', 1.0) for v in lays or []] or [0.0])
+        return max(16.0, ZOOM_PX * b / fit, LAY_ZOOM_PX * finest / fit)
 
     def picture(width, height, k=None):
         """What the canvas (width x height) shows: the part of the map at the current zoom; zoomed in, it fills the
@@ -591,16 +609,31 @@ def build(parent, root, tk, ttk, filedialog, messagebox, FAM, folder='', on_ts=N
         else:
             crop = img[y0:y0 + ch, x0:x0 + cw]
             sharpen(key, k)
-        crop = laid(crop, key)
+        size = (max(1, int(cw * k)), max(1, int(ch * k)))
+        if views_on.get() and st.get('lays_now'):  # laid pictures: drawn at the screen's pixels, not the map's
+            scr = laid(to_screen(crop, size), key)
+            l, h = levels()
+            g = (np.clip((scr - l) / (h - l), 0, 1) * 255).astype(np.uint8)
+            g[scr == 0] = 0
+            return Image.fromarray(g)
         l, h = levels()
         g = (np.clip((crop - l) / (h - l), 0, 1) * 255).astype(np.uint8)
         g[crop == 0] = 0
-        size = (max(1, int(cw * k)), max(1, int(ch * k)))
         if g.shape[1] > size[0] * 1.5:
             how = Image.LANCZOS
         else:
             how = Image.BICUBIC if g.shape[1] < size[0] else Image.LANCZOS
         return Image.fromarray(g).resize(size, how)
+
+    def to_screen(crop, size):
+        """crop (float, 0 = no data) resized to size (w, h) as floats; the no-data parts stay 0."""
+        a = np.asarray(crop, dtype=np.float32)
+        how = Image.LANCZOS if a.shape[1] > size[0] else Image.BICUBIC
+        out = np.array(Image.fromarray(a, mode='F').resize(size, how), dtype=np.float32)
+        hole = np.asarray(Image.fromarray((a == 0).astype(np.uint8) * 255).resize(size, Image.NEAREST)) > 0
+        out[(out <= 0) & ~hole] = 1e-3
+        out[hole] = 0
+        return out
 
     def sharpen(key, k):
         """Zoomed in on a binned map: read the shown part again from the file at about one file pixel per screen
