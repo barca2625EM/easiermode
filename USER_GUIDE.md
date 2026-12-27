@@ -503,6 +503,11 @@ Tomograms tabs all use it (its raw data folder comes from its `easiermode.yaml`)
 another computer: "Add a project..." (one working folder) or "Look for projects in a folder..." (that folder and
 one level down). "Remove from the list" only takes it out of the list; nothing is deleted. The list is
 `~/.easiermode/recent_projects.txt`.
+"Size..." shows how much space a project takes, per folder (click a folder to see what is in it), with a short
+note on what each big folder is. It measures only when you click "Measure now" (it reads the file list, never the
+files; links to the raw movies are not counted); on a network disk a big project (tens of thousands of files)
+takes a few minutes. The last result stays in the "Size (measured)" column with its date
+(`~/.easiermode/folder_sizes.json`); nothing in the project is changed.
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
