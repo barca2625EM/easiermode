@@ -7,10 +7,11 @@ from Warp's odd/even half tomograms and the tilt angles Warp used.
   2. train     icecream train: <work>/icecream/model/ (config.json + model/model_iteration_*.pt), on up to
                TRAIN_MAX tilt series picked like cryoCARE's (validation/pass_list.txt first, spread over the list)
                or the ones in denoise.icecream_train. All GPUs at once (IceCream's own DDP); the iterations are
-               divided by the number of GPUs, as the IceCream authors recommend (50000 on 1 GPU = 25000 on 2).
+               divided by the number of GPUs, as the IceCream authors recommend (20000 on 1 GPU = 10000 on 2).
   3. predict   icecream predict, one process per GPU, each on its share of the tomograms not denoised yet
                -> <work>/denoised_icecream/<same file name as the tomogram>. Run through <work>/icecream/
-               predict_smooth.py (SMOOTH_SCRIPT): IceCream predicts 72-voxel cubes every 36 voxels and keeps only
+               predict_smooth.py (SMOOTH_SCRIPT), with cubes of CROP voxels (denoise.icecream_crop; IceCream's own
+               is 72). IceCream predicts 72-voxel cubes every 36 voxels and keeps only
                the central half of each cube, so every voxel comes from one cube and the cube borders show as a
                36-voxel mosaic (brightness steps every 36 slices in Z). The script gives each cube a smooth sin^2
                weight instead (the weights add up to 1), so neighbouring cubes blend; same cubes, same time.
@@ -18,7 +19,11 @@ from Warp's odd/even half tomograms and the tilt angles Warp used.
                The tomograms that icecream train denoises at its end use IceCream's own window: not used.
 
 Cost, measured on 10 A tomograms of thick brain lamellae (400 x 1066 x 758): training 50000 iterations about
-11.5 h on one RTX 6000 Ada; predict about 4 min per tomogram per GPU. cryoCARE is about 10x faster to train.
+11.5 h on one RTX 6000 Ada (the default 20000: about 4.6 h); predict about 4 min per tomogram per GPU with
+72-voxel cubes, about 11-14 min with 144 (measured while the GPU was shared). cryoCARE is about 10x faster to train.
+Defaults (2026-12-28, TS_6_ts_004): models after 5000-20000 iterations looked alike and better than after 1000;
+20000 is kept as a margin. 72-voxel cubes, even with the smooth window, leave a faint patch pattern every 36
+voxels (power at that period up to 840x the background); 144-voxel cubes remove it (up to 40x).
 Test (2026-12-19, even/odd half test): IceCream gives the sharpest membranes and the best XZ view, but it also
 removes part of the real signal in the cytoplasm (over-smoothing); cryoCARE removes only noise.
 Runs in its own env (envs.icecream in easiermode.yaml; default: the icecream env next to the easymode env, as
@@ -36,7 +41,8 @@ from .cryocare import _tail, chosen_files, halves, read_pass_list, tomograms, tr
 
 DIR = 'icecream'
 TRAIN_KEY = 'icecream_train'
-ITERATIONS = 50000            # on one GPU; divided by the number of GPUs
+ITERATIONS = 20000            # on one GPU; divided by the number of GPUs (denoise.icecream_iterations)
+CROP = 144                    # predict cube size (denoise.icecream_crop); IceCream's own is 72
 BATCH = 8                     # per GPU
 SAVE_EVERY = 5000
 EXE = 'icecream'
@@ -61,15 +67,16 @@ from icecream.cli import app  # noqa: E402
 sys.argv[0] = 'icecream'
 app()
 '''
-COST = 'IceCream about 11.5 h training on 1 GPU (about half on 2; if needed) + about 4 min per tomogram per GPU'
+COST = ('IceCream about 4.6 h training on 1 GPU (about half on 2; if needed) + about 11-14 min per tomogram per GPU '
+        '(144-voxel cubes; about 4 min with 72)')
 
 
 def cost(n_gpus, total=None):
     """Cost text for the plan, with the training time of the iterations asked for (denoise.icecream_iterations)."""
     if not total:
         return COST
-    return 'IceCream training %s (if needed) + about 4 min per tomogram per GPU' % (
-        train_time(n_gpus, total).replace('; once per project', ''))
+    return 'IceCream training %s (if needed) + about 11-14 min per tomogram per GPU (144-voxel cubes; about 4 ' \
+        'min with 72)' % (train_time(n_gpus, total).replace('; once per project', ''))
 
 
 def train_time(n_gpus, total=ITERATIONS):
@@ -194,17 +201,20 @@ def write_smooth_script(work, d=DIR):
     return p
 
 
-def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir, d=DIR, hroot=None):
+def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir, d=DIR, hroot=None, crop=None):
     """One icecream predict call for names on one GPU (it denoises them one after the other), through the
-    smooth-window script (python of the icecream env: the runner activates it)."""
+    smooth-window script (python of the icecream env: the runner activates it). crop: cube size (denoise.
+    icecream_crop; None = CROP); cubes larger than IceCream's 72 go one at a time (--batch-size 1) to fit the GPU."""
+    crop = int(crop or CROP)
     q = lambda s: "'%s'" % s.replace("'", "'\\''")
     # list options are given once per value (--tomo0 a --tomo0 b): IceCream's CLI refuses 'a b'
     ev = ' '.join('--tomo0 ' + q(half_paths(work, raw_dir, n, hroot)[0]) for n in names)
     od = ' '.join('--tomo1 ' + q(half_paths(work, raw_dir, n, hroot)[1]) for n in names)
     an = ' '.join('--angles ' + q(angle_paths[n]) for n in names)
-    return ('python %s predict --config %s --save-dir %s --save-dir-reconstructions %s --device %d %s %s %s' % (
+    cr = ' --crop-size %d --batch-size 1' % crop if crop != 72 else ''
+    return ('python %s predict --config %s --save-dir %s --save-dir-reconstructions %s --device %d%s %s %s %s' % (
         q(os.path.join(work, d, SMOOTH_NAME)), q(os.path.join(model_dir(work, d), 'config.json')), q(model_dir(work, d)),
-        q(out_dir), int(gpu),
+        q(out_dir), int(gpu), cr,
         ev, od, an))
 
 
@@ -335,7 +345,7 @@ def run(p, runner, gpus, dname=DIR, hroot=None):
     os.makedirs(tmp, exist_ok=True)
     write_smooth_script(work, dname)
     code = runner.run(parallel_command(
-        [(predict_command(work, raw_dir, x, angle_paths, g, tmp, dname, hroot),
+        [(predict_command(work, raw_dir, x, angle_paths, g, tmp, dname, hroot, d.get('icecream_crop')),
           os.path.join(dname, 'predict_gpu%d.log' % g))
          for g, x in zip(gpus, parts)]))[0]
     made = _collect(tmp, todo, out)

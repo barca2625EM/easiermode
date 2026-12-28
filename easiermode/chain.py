@@ -19,8 +19,14 @@ methods tried, with the missing wedge filled; but it also removes the most real 
 about 2/3 of the myelin signal, IceCream alone about 1/3, cryoCARE alone none). Good to see and to segment
 myelin; measure on cryoCARE or IceCream alone.
 Cost: cryoCARE training (about 1 h, once) + cryoCARE twice per tomogram (about 5 min) + IceCream training
-(about 11.5 h for 50000 iterations on one GPU, once) + IceCream predict (about 4 min per tomogram per GPU).
+(about 4.6 h for the default 20000 iterations on one GPU, once) + IceCream predict (144-voxel cubes, about 11-14
+min per tomogram per GPU; denoise.icecream_iterations and icecream_crop as for icecream).
 Needs both envs: envs.cryocare and envs.icecream.
+
+denoise.method cryocare_iso: cryoCARE first (step 1 above: model and denoised_cryocare/, always written), then
+easymode's pretrained iso (distilled from IsoNet2: fills the missing wedge) on those cryoCARE-denoised tomograms
+-> <work>/denoised_cryocare_iso/. No halves and no second training: cost of cryoCARE (about 1 h training once +
+about 2-3 min per tomogram) + iso (about 3 min per tomogram). Needs envs.cryocare and envs.easymode.
 """
 
 import copy
@@ -32,6 +38,8 @@ import shutil
 from . import cryocare, icecream
 
 METHOD = 'cryocare_icecream'
+ISO = 'cryocare_iso'                # cryoCARE, then easymode iso on denoised_cryocare/
+MAKE_CC = (METHOD, ISO)             # methods that also write the cryoCARE-only tomograms (denoised_cryocare/)
 DIR = 'icecream_cc'                  # the IceCream model trained on cryoCARE halves (not icecream/'s model)
 HALVES = 'cryocare_halves'
 HALVES_DIR = os.path.join(cryocare.DIR, 'halves_tmp')
@@ -172,3 +180,53 @@ def run(p, cc_runner, ic_runner, gpus):
         cc_runner.say('cryocare_icecream: the cryoCARE halves of %d tomograms are up to date in %s/' % (
             len(need), hroot(p)))
     return icecream.run(p, ic_runner, gpus, dname=DIR, hroot=hroot(p))
+
+
+def iso_input(p):
+    """p for the iso step of cryocare_iso: easymode denoise --method iso reads the cryoCARE-denoised tomograms."""
+    return dict(p, raw_dir=cc_output(p), denoise=dict(p['denoise'], method='iso'))
+
+
+def iso_plan(p, gpus, command):
+    """(lines for the post plan, problems) of cryocare_iso. command: post.denoise_command."""
+    work, raw_dir, d = p['work'], p['raw_dir'], p['denoise']
+    names, missing = cryocare.tomograms(work, raw_dir, p['patterns'])
+    ok = [n for n in names if n not in missing]
+    problems = []
+    if names and not ok:
+        problems.append('cryocare_iso needs the odd/even half tomograms (recon.halfmaps: true, then step 8)')
+    cc_state, cc_on = cryocare.model_state(work, raw_dir)
+    cc_out = os.path.join(work, cc_output(p))
+    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(cc_out, n))]
+    out = os.path.join(work, d['output'])
+    todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(out, n))]
+    lines = ['    [denoise   RUN ] cryoCARE, then iso (IsoNet2-like, pretrained) on the cryoCARE-denoised tomograms:',
+             '                     1. cryoCARE model: %s' % (
+                 'trained before (%s, on %d tilt series)' % (cryocare.model_path(work), len(cc_on))
+                 if cc_state == 'ok' else 'train it (about 1 h, once per project)'),
+             '                        cryoCARE tomograms -> %s/: %d to do (about 2-3 min each)' % (
+                 cc_output(p), len(cc_todo)),
+             '                     2. %s' % command(iso_input(p), gpus, p['patterns'][0]),
+             '                        iso -> %s/: %d tomograms (about 3 min each), %s' % (
+                 d['output'], len(todo), 'existing files overwritten' if d['overwrite'] else 'existing files kept')]
+    return lines, problems
+
+
+def iso_run(p, cc_runner, em_runner, gpus, command):
+    """cryoCARE (its model and denoised_cryocare/, as denoise.method cryocare), then easymode iso on those."""
+    gpus = [int(g) for g in (gpus or [0])]
+    names, missing = cryocare.tomograms(p['work'], p['raw_dir'], p['patterns'])
+    if not [n for n in names if n not in missing]:
+        cc_runner.say('ERROR: cryocare_iso: no tomogram with odd/even halves')
+        return 1
+    pc = copy.deepcopy(p)
+    pc['denoise'].update(output=cc_output(p), asked_output=None, method='cryocare')
+    code = cryocare.run(pc, cc_runner, gpus[0], predict=True)
+    if code:
+        return code
+    em_runner.say('cryocare_iso: iso on the cryoCARE-denoised tomograms in %s/ -> %s/' % (
+        cc_output(p), p['denoise']['output']))
+    pi = iso_input(p)
+    for x in p['patterns']:
+        code = code or em_runner.run(command(pi, gpus, x))[0]
+    return code

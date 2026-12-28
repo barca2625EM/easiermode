@@ -178,8 +178,18 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   series, picked like cryoCARE's; or `icecream_train: [...]`). Removes noise AND fills the missing wedge: the
   sharpest membranes and the best XZ view of all methods here. But it also smooths away part of the real fine
   detail (cytoplasm), so use it for viewing and figures and cryoCARE for anything quantitative (test on thick
-  brain lamellae, 2026-12). Slow: training about 11.5 h on one GPU (it uses every GPU; 2 GPUs about half), then
-  about 4 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
+  brain lamellae, 2026-12). Slow: training 20000 iterations about 4.6 h on one GPU (it uses every GPU; 2 GPUs
+  about half), then about 11-14 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
+  Two options, also for cryocare_icecream (Post tab, Advanced card of the Project tab, `easiermode post
+  --icecream-iterations N --icecream-crop 72`, or `denoise.icecream_iterations` / `denoise.icecream_crop` in
+  easiermode.yaml): the training iterations (default 20000; on a brain lamella models after 5000-20000 looked
+  alike and better than after 1000; 50000 is about 11.5 h; a model already trained is kept) and the predict cube
+  (default 144; IceCream's own 72 is about 3x faster but leaves a faint patch pattern every 36 voxels).
+- `cryocare_iso`: cryoCARE first (its model and `denoised_cryocare/`, as `cryocare`), then the pretrained `iso`
+  on those cryoCARE-denoised tomograms -> `denoised_cryocare_iso/`. Less noise than `iso` alone and more of the
+  missing wedge filled than either alone (brain lamella, 2026-12-28: wedge fill 0.019, against iso 0.010 and
+  cryoCARE 0.006), with no second training: the cost of cryoCARE plus about 3-5 min per tomogram. Needs the
+  cryoCARE env and half tomograms.
 Denoised maps are for viewing, picking and segmentation; do subtomogram averaging on the raw tomograms.
 
 Horizontal bands (bright and dark stripes across the image, about 100-200 nm apart, the same in every Z slice;
@@ -750,7 +760,7 @@ easiermode run --src <raw data folder> --work <working folder> --apix 0.925 --do
 | Option | Default | What it does |
 |---|---|---|
 | `--thickness <A>` | 3000 | tomogram thickness (e.g. 2000 for a thin lamella, 5000 for a thick sample). A lamella lies tilted by its pretilt and needs extra room unless `--set recon.pretilt=auto` (below): check an XZ slice |
-| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) or several with commas (`--denoise icecream,cryocare_icecream`: one after the other, each into its own `denoised_<method>/`; segment with input denoised uses the first) or `cryocare_icecream` (cryoCARE first, then IceCream trained on the cryoCARE-denoised halves: the cleanest, highest-contrast membranes, good to see and segment, but it removes the most real signal, so measure on `cryocare`; it also writes the cryoCARE-only tomograms to `denoised_cryocare/`, to compare and to use them if IceCream on top is not better (`denoise.cryocare_full: false` skips them); needs both envs; cost of both, plus about 5 min per tomogram for cryoCARE on each half) |
+| `--denoise iso` | off | denoise after the reconstruction: `iso` (distilled from IsoNet2, fills the missing wedge; recommended), `ddw` (distilled from DeepDeWedge, also fills the wedge), `n2n` (noise2noise, denoising only) or `cryocare` (cryoCARE trained on this dataset's half tomograms: about 1 h of GPU once, sharper on thick samples; needs the cryoCARE env, `scripts/install_cryocare.sh`) or `icecream` (IceCream trained on this dataset: also fills the missing wedge, sharpest membranes, but smooths away part of the fine detail; about 11.5 h of GPU once on 1 GPU, half on 2; needs `scripts/install_icecream.sh`) or several with commas (`--denoise icecream,cryocare_icecream`: one after the other, each into its own `denoised_<method>/`; segment with input denoised uses the first) or `cryocare_iso` (cryoCARE, then the pretrained `iso` on the cryoCARE-denoised tomograms: more of the missing wedge filled, no second training; also writes `denoised_cryocare/`) or `cryocare_icecream` (cryoCARE first, then IceCream trained on the cryoCARE-denoised halves: the cleanest, highest-contrast membranes, good to see and segment, but it removes the most real signal, so measure on `cryocare`; it also writes the cryoCARE-only tomograms to `denoised_cryocare/`, to compare and to use them if IceCream on top is not better (`denoise.cryocare_full: false` skips them); needs both envs; cost of both, plus about 5 min per tomogram for cryoCARE on each half) |
 | `--missalignment pretrained` | off | better tilt-series alignment with MissAlignment (+ about 3 min per tilt series) |
 | `--segment membrane,ribosome` | off | segment these easymode features after the reconstruction; on the raw tomograms, or with `--set segment.input=<method>` (gui: "Segment on the tomograms of") on those of one denoise method, into `segmented_<method>/` |
 | `--tilt-axis <deg>` | -84.2 (Krios + K3) | needed for data from another microscope or camera: ask your facility, or use `--tilt-axis measure` (AreTomo3 measures it on a few tilt series, prints it and stops; then run again with that value). `init`/`run` stop and ask for it when the mdocs look like another microscope |
@@ -822,7 +832,7 @@ easiermode post --config <working folder>/easiermode.yaml --denoise --method cry
 ```
 
 `post` works on the finished tomograms only (validate, denoise, segment); the reconstruction is not touched.
-Use it to try another denoising method (`--method iso|ddw|n2n|cryocare|icecream|cryocare_icecream`, each into its
+Use it to try another denoising method (`--method iso|ddw|n2n|cryocare|icecream|cryocare_icecream|cryocare_iso`, each into its
 own `denoised_<method>/`; several with commas, e.g. `--method icecream,cryocare_icecream`, run one after the
 other in that order, and a method that fails does not stop the next; in the gui tick several boxes, the numbers
 show the order), a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or segmentation
@@ -888,7 +898,7 @@ Two commands are all most people need:
 | Main command | What it does |
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
-| `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n, cryocare, icecream, cryocare_icecream, or several with commas, one after the other), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
+| `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n, cryocare, icecream, cryocare_icecream, cryocare_iso, or several with commas, one after the other), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
 | `gui` | the window: Tools, Projects, Project, Post, Maps, Tomograms, Export and Video tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
 | `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps, Tomograms, Export and Video tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `copy-view` | copy what the viewer needs of a project (tomograms, denoised, segmentation, report) to another place, e.g. a laptop: `--work <working folder> --to <folder>`, `--what` to pick versions; dry-run unless `--apply` |

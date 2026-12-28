@@ -327,7 +327,7 @@ def run_init(src, work, name=None, raw_root=None, site=None, apply=False, missal
             denoise = ','.join(method_list(denoise))         # one method, or several (run one after the other)
         except PostError:
             problems.append('--denoise must be off or one or more (with commas) of iso, ddw, n2n, cryocare, icecream, '
-                            'cryocare_icecream (not %s)' % denoise)
+                            'cryocare_icecream, cryocare_iso (not %s)' % denoise)
         if ',' in denoise and denoise_out:
             problems.append('--denoise-out is for one method; with several each goes to its own denoised_<method>/')
     if segment is not None:

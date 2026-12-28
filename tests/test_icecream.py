@@ -52,7 +52,8 @@ def test_angles_are_the_tilts_warp_used(tmp_path):
 
 
 def test_iterations_are_divided_by_the_gpus():
-    assert icecream.iterations(1) == 50000 and icecream.iterations(2) == 25000 and icecream.iterations(3) == 15000
+    assert icecream.iterations(1) == 20000 and icecream.iterations(2) == 10000 and icecream.iterations(3) == 7000
+    assert icecream.iterations(1, 50000) == 50000 and icecream.iterations(3, 50000) == 15000
     assert icecream.iterations(8, 20000) == 2000 and icecream.iterations(1, 1000) == 1000
 
 
@@ -110,7 +111,7 @@ def test_run_trains_on_all_gpus_then_predicts_the_rest_split_over_gpus(tmp_path)
     train = [c for c in r.cmds if ' train ' in c]
     assert len(train) == 1 and '--device 0,1' in train[0]
     conf = json.load(open(os.path.join(w, 'icecream', 'train_config.yaml')))
-    assert len(conf['data']['tomo0']) == 5 and conf['train_params']['iterations'] == 25000
+    assert len(conf['data']['tomo0']) == 5 and conf['train_params']['iterations'] == 10000
     assert conf['data']['angles'][0].endswith('TS_1.tlt')
     pred = [c for c in r.cmds if ' predict ' in c]
     assert len(pred) == 1 and '--device 0' in pred[0] and '--device 1' in pred[0]   # both GPUs at once
@@ -166,3 +167,12 @@ def test_smooth_window_script_blends_cubes_without_steps():
     for start in range(0, 9 * n + 1, n // 2):
         total[start:start + n] += x
     assert np.allclose(total[n:-n], 1.0)     # inside the volume the weights add up to 1: no brightness steps
+
+
+def test_predict_cube_size_option(tmp_path):
+    _tomos(tmp_path, ['TS_1'])
+    a = {'TS_1': str(tmp_path / 'TS_1.tlt')}
+    small = icecream.predict_command(str(tmp_path), RAW, ['TS_1'], a, 0, '/out', crop=72)
+    assert '--crop-size' not in small                                      # IceCream's own
+    big = icecream.predict_command(str(tmp_path), RAW, ['TS_1'], a, 1, '/out')
+    assert ' --device 1 --crop-size 144 --batch-size 1 --tomo0 ' in big     # the default

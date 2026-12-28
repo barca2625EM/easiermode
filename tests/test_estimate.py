@@ -6,7 +6,8 @@ from easiermode import estimate
 
 
 def test_matches_the_measured_run():
-    t = estimate.text(139, 2, 'pretrained', ['cryocare_icecream'], 0, 'job')
+    t = estimate.text(139, 2, 'pretrained', ['cryocare_icecream'], 0, 'job', icecream_iterations=50000,
+                      icecream_crop=72)  # as run
     total = [l for l in t if l.strip().startswith('total')][0]
     assert 'about 45 h' in total                           # measured: 45.7 h (09:54 on day 1 to 07:34 on day 3)
     assert any('MissAlignment' in l and '4.5 h' in l for l in t)

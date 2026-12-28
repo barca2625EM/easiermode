@@ -10,6 +10,7 @@ right after a successful reconstruction; `easiermode post` runs them alone on ex
   denoise    GPU: easymode denoise --method n2n|ddw|iso -> <work>/denoised_<method>/, or cryocare / icecream: a
              network trained on this dataset first (easiermode/cryocare.py, icecream.py, own envs), or
              cryocare_icecream: IceCream on cryoCARE-denoised halves (easiermode/chain.py)
+             cryocare_iso: easymode iso on the cryoCARE-denoised tomograms (easiermode/chain.py)
              -> <work>/denoised_<method>/
              Several methods (denoise.method: [icecream, cryocare_icecream] or --method icecream,iso): run one
              after the other, each into its own denoised_<method>/; segment (input: denoised) uses the first.
@@ -35,15 +36,15 @@ from . import chain, cryocare, icecream
 from .common import Log
 from .tools import list_gpus, resolve_env
 
-DENOISE_METHODS = ('n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream')
+DENOISE_METHODS = ('n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso')
 # methods that train a network on this dataset first (module per method, same functions)
 TRAINED = {'cryocare': cryocare, 'icecream': icecream}
 TRAINED_LABEL = {'cryocare': 'cryoCARE', 'icecream': 'IceCream'}
 TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
-              'icecream': 'about 11.5 h on 1 GPU, about half on 2; once per project'}
+              'icecream': 'about 4.6 h on 1 GPU, about half on 2; once per project'}
 SEGMENT_INPUTS = ('raw', 'denoised') + DENOISE_METHODS
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
-                    'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None,
+                    'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None, 'icecream_crop': None,
                     'destripe': False, 'destripe_first': False, 'cryocare_full': True}
 SEGMENT_DEFAULTS = {'enabled': False, 'features': ['membrane'], 'input': 'raw', 'output': 'segmented',
                     'tta': 2, 'overwrite': False}
@@ -151,8 +152,14 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     if d['icecream_iterations'] not in (None, ''):
         d['icecream_iterations'] = int(d['icecream_iterations'])
         if not 1000 <= d['icecream_iterations'] <= 500000:
-            raise PostError('denoise.icecream_iterations is %s; use 1000-500000 (default 50000)'
+            raise PostError('denoise.icecream_iterations is %s; use 1000-500000 (default 20000)'
                             % d['icecream_iterations'])
+    if d.get('icecream_crop') not in (None, ''):
+        d['icecream_crop'] = int(d['icecream_crop'])
+        if d['icecream_crop'] not in (72, 96, 144):
+            raise PostError('denoise.icecream_crop is %s; use 72, 96 or 144 (default 144)' % d['icecream_crop'])
+    else:
+        d['icecream_crop'] = None
     d['tta'] = int(d['tta'])
     if not 1 <= d['tta'] <= 16:
         raise PostError('denoise.tta is %s; use 1-16' % d['tta'])
@@ -327,6 +334,7 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None
     is_cc = tm is not None
     is_chain = p['denoise']['enabled'] and p['denoise']['method'] == chain.METHOD
+    is_ciso = p['denoise']['enabled'] and p['denoise']['method'] == chain.ISO
     lab = TRAINED_LABEL.get(p['denoise']['method'], '')
     need_em = (p['denoise']['enabled'] and not is_cc and not is_chain) or p['segment']['enabled']
     if need_em and not p['em_env']:
@@ -344,6 +352,11 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
             if not env:
                 problems.append('%s env not found (%s): cryocare_icecream needs it; install it with '
                                 'scripts/install_%s.sh, or set envs.%s in easiermode.yaml' % (m, asked, m, m))
+    if is_ciso:
+        p['cc_env'], asked = cryocare.find_env(cfg, resolve_env)
+        if not p['cc_env']:
+            problems.append('cryocare env not found (%s): cryocare_iso needs it; install it with '
+                            'scripts/install_cryocare.sh, or set envs.cryocare in easiermode.yaml' % asked)
     if need_gpu and not p['gpu_list'] and gpu_check:
         problems.append('no GPU found (nvidia-smi -L)')
     n_raw = _count(work, p['raw_dir'], p['patterns'])
@@ -355,8 +368,8 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
             problems.append('no tomogram for: %s' % ', '.join(miss))
     g = p['segment']
     made_now = set(made or p['denoise']['methods']) if p['denoise']['enabled'] else set()
-    if chain.METHOD in made_now and p['denoise'].get('cryocare_full', True):
-        made_now.add('cryocare')                # cryocare_icecream also writes denoised_cryocare/
+    if (chain.METHOD in made_now and p['denoise'].get('cryocare_full', True)) or chain.ISO in made_now:
+        made_now.add('cryocare')                # cryocare_icecream and cryocare_iso also write denoised_cryocare/
     seg_dir = existing_denoised(work, _with_first(p, g['source'])) if g['source'] else None
     if g['enabled'] and g['source'] and g['source'] not in made_now and _count(work, seg_dir, p['patterns']) == 0:
         problems.append('segment on %s: %s/ has no tomograms and this run does not denoise with %s; tick %s under '
@@ -407,9 +420,20 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
                                                          'other': 'denoise.%s_train changed' % m}.get(
                     state, TRAIN_TIME[m] if m != 'icecream' else icecream.train_time(
                         len(gpus), d['icecream_iterations'] or icecream.ITERATIONS))))
-        log('                     then denoise -> %s/, %s; files in %s/%s/' % (
+        log('                     then denoise -> %s/, %s%s; files in %s/%s/' % (
             d['output'], 'existing files overwritten' if d['overwrite'] else 'existing files kept',
-            work, tm.DIR))
+            '; predict cube %d (denoise.icecream_crop%s)' % (
+                d.get('icecream_crop') or icecream.CROP, '' if d.get('icecream_crop') else ': default')
+            if 'icecream' in m else '', work, tm.DIR))
+        n_done = _count(work, d['output'], p['patterns'])
+        if n_done and not d['overwrite']:
+            warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
+    elif is_ciso:
+        lines, probs = chain.iso_plan(p, gpus, denoise_command)
+        for l in lines:
+            log(l)
+        if not after_recon:
+            problems += probs
         n_done = _count(work, d['output'], p['patterns'])
         if n_done and not d['overwrite']:
             warnings.append('%d tomograms already in %s/ are kept and not redone' % (n_done, d['output']))
@@ -452,6 +476,10 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         if is_chain:
             log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves) + about 2-3 min per tomogram (cryoCARE alone, %s/; denoise.cryocare_full); '
                 '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, chain.cc_output(p), icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
+        elif is_ciso:
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram, then '
+                'iso about 3 min per tomogram; segment about 1-3 min per tomogram per feature (%d tomograms now)'
+                % (gpus, gpus[0], n_raw))
         elif is_cc and p['denoise']['method'] == 'icecream':
             log('    cost: GPU %s; %s; segment about 1-3 min per tomogram per feature (%d tomograms now)'
                 % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
@@ -515,6 +543,7 @@ def _run_one(cfg, p, log_path):
     tm = TRAINED.get(p['denoise']['method']) if p['denoise']['enabled'] else None
     is_cc = tm is not None
     is_chain = p['denoise']['enabled'] and p['denoise']['method'] == chain.METHOD
+    is_ciso = p['denoise']['enabled'] and p['denoise']['method'] == chain.ISO
     first_env = p['cc_env'] if (is_cc or is_chain) else p['em_env']
     conda_sh = conda_sh_for(first_env)
     if not conda_sh:
@@ -545,6 +574,24 @@ def _run_one(cfg, p, log_path):
             cc.env = runner.env
             try:
                 code = tm.run(dp, cc, gpus or [0]) if tm is icecream else tm.run(dp, cc, (gpus or [0])[0])
+            finally:
+                cc.close()
+            n = _count(work, d['output'], p['patterns'])
+            runner.say('denoised tomograms in %s/: %d' % (d['output'], n))
+            if code or n == 0:
+                runner.say('ERROR: denoise failed (exit %d); segment is not started.' % code)
+                return 1
+        elif is_ciso:
+            runner.say('')
+            runner.say('==== denoise: cryoCARE, then iso on the cryoCARE tomograms (their own envs, warp env removed '
+                       'from PATH) ====')
+            d = p['denoise']
+            if not d['overwrite']:
+                d['output'] = fresh_output(work, d['asked_output'], p['raw_dir'], p['patterns'])
+            cc = Runner(work, log_path, [p['cc_env']], conda_sh)
+            cc.env = runner.env
+            try:
+                code = chain.iso_run(dp, cc, runner, gpus or [0], denoise_command)
             finally:
                 cc.close()
             n = _count(work, d['output'], p['patterns'])

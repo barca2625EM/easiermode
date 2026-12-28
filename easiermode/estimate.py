@@ -17,7 +17,8 @@ MA_PRETRAINED = 3.9
 CRYOCARE_TRAIN_H = 1.0   # once per project, one GPU
 CRYOCARE = 5.4           # one tomogram
 CRYOCARE_HALVES = 11.0   # its even and odd halves (cryocare_icecream)
-ICECREAM = 5.3           # IceCream predict, one tomogram
+ICECREAM = 5.3           # IceCream predict, one tomogram, 72-voxel cubes
+ICECREAM_144 = 12.0      # the same with 144-voxel cubes (the default): 11-14 min measured on a GPU shared with training
 PRETRAINED = 3.0         # iso, ddw, n2n (tta 4): not measured on a large run
 SEGMENT = 2.0            # per feature (about 1-3 min)
 
@@ -53,7 +54,8 @@ def where():
     return 'login' if detect_site() == 'hpc' else 'workstation'
 
 
-def text(n_ts, n_gpu, ma='off', methods=(), n_features=0, place='workstation', icecream_iterations=None):
+def text(n_ts, n_gpu, ma='off', methods=(), n_features=0, place='workstation', icecream_iterations=None,
+         icecream_crop=None):
     """Lines for the "Start?" question: each stage, the total, and where it runs."""
     from . import icecream
     g = max(1, int(n_gpu or 0))
@@ -69,15 +71,18 @@ def text(n_ts, n_gpu, ma='off', methods=(), n_features=0, place='workstation', i
     add('reconstruction', n_ts * RECON / g)
     if ma == 'pretrained':
         add('MissAlignment', n_ts * MA_PRETRAINED / g)
-    ice_h = icecream.iterations(g, icecream_iterations or icecream.ITERATIONS) * 11.5 / 50000
+    ice_h = icecream.iterations(g, int(icecream_iterations or icecream.ITERATIONS)) * 11.5 / 50000   # measured rate
+    ice = ICECREAM if int(icecream_crop or icecream.CROP) == 72 else ICECREAM_144
     for m in methods:
         if m == 'cryocare':
             add('cryocare', CRYOCARE_TRAIN_H * 60 + n_ts * CRYOCARE / g, ' (with 1 h training)')
         elif m == 'icecream':
-            add('icecream', ice_h * 60 + n_ts * ICECREAM / g, ' (with %.1f h training)' % ice_h)
+            add('icecream', ice_h * 60 + n_ts * ice / g, ' (with %.1f h training)' % ice_h)
         elif m == 'cryocare_icecream':
-            add('cryocare_icecream', CRYOCARE_TRAIN_H * 60 + ice_h * 60 + n_ts * (CRYOCARE + CRYOCARE_HALVES + ICECREAM) / g,
+            add('cryocare_icecream', CRYOCARE_TRAIN_H * 60 + ice_h * 60 + n_ts * (CRYOCARE + CRYOCARE_HALVES + ice) / g,
                 ' (with %.1f h training)' % (CRYOCARE_TRAIN_H + ice_h))
+        elif m == 'cryocare_iso':
+            add('cryocare_iso', CRYOCARE_TRAIN_H * 60 + n_ts * (CRYOCARE + PRETRAINED) / g, ' (with 1 h training)')
         else:
             add(m, n_ts * PRETRAINED / g)
     if n_features:

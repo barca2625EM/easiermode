@@ -77,7 +77,7 @@ recon:                        # easiermode recon (WarpTools + AreTomo3)
 
 denoise:                      # after recon (also: easiermode post); GPU, about 3 min per tomogram with tta 4
   enabled: {dn_on}              # true = easiermode recon --apply also denoises; easiermode init --denoise
-  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow) | cryocare_icecream (IceCream on cryoCARE halves); several: [icecream, cryocare_icecream] run one after the other
+  method: {dn_method}                 # iso (IsoNet2, fills the missing wedge) | ddw (DeepDeWedge) | n2n (needs halfmaps) | cryocare (trained here, needs halfmaps) | icecream (trained here, fills the wedge, slow) | cryocare_icecream (IceCream on cryoCARE halves) | cryocare_iso (iso on the cryoCARE tomograms); several: [icecream, cryocare_icecream] run one after the other
   output: {dn_out}                # null = denoised_<method>/ in the work folder (default); easiermode init --denoise-out
   overwrite: false            # false = tomograms already denoised are kept (resume after a stop)
   tta: 4                      # test-time augmentation 1-16 (easymode default 1; 4 = smoother, about 3x the time)
@@ -89,8 +89,11 @@ denoise:                      # after recon (also: easiermode post); GPU, about 
   destripe_first: false       # true = remove the bands from the tomograms AND their even/odd halves BEFORE denoising
                               #   (-> recon_destripe_first/); the output is then denoised_<method>_destripe_first/,
                               #   apart from the other results (CPU, a few s per file; the models are kept)
-  icecream_iterations: null   # icecream only: training iterations on ONE GPU (null = 50000, about 11.5 h); divided
-                              #   by the number of GPUs (IceCream's multi-GPU training)
+  icecream_iterations: null   # icecream, cryocare_icecream: training iterations on ONE GPU (null = 20000, about 4.6 h);
+                              #   divided by the number of GPUs (IceCream's multi-GPU training). 5000-20000 looked alike
+                              #   on a brain lamella (2026-12-28); 50000 = about 11.5 h; a model already trained is kept
+  icecream_crop: null         # icecream, cryocare_icecream: cube size of the prediction (null = 144: no patch pattern);
+                              #   72 = IceCream's own, about 3x faster, leaves a faint 36-voxel patch pattern
   cryocare_full: true         # cryocare_icecream only: also write the cryoCARE-only tomograms to denoised_cryocare/
                               #   (to compare, and to use them if IceCream on top is not better; about 2-3 min each)
 
@@ -224,13 +227,17 @@ ADVANCED = [
     ('recon.aretomo_atbin', '4', 'AreTomo3 bin', 'x stack pixel (4 x 1.85 = 7.4 A)', 'int:1:16'),
     ('recon.bin', '1', 'Frame binning (2^n)', '1: 0.925 -> 1.85 A processing pixel', 'int:0:3'),
     ('recon.tomo_apix', '10', 'Tomogram pixel (A)', 'only the last step again when changed', 'num:2:50'),
-    ('recon.halfmaps', 'true', 'Half maps', 'needed by cryocare, n2n, cryocare_icecream', 'bool'),
+    ('recon.halfmaps', 'true', 'Half maps', 'needed by cryocare, n2n, cryocare_icecream, cryocare_iso', 'bool'),
     ('compute.gpus', '', 'GPUs', 'empty = all; e.g. 0,1', 'gpus'),
+    ('denoise.icecream_iterations', '', 'IceCream training',
+     'iterations; empty = 20000 (about 4.6 h on 1 GPU); 50000 = about 11.5 h', 'int:1000:500000'),
+    ('denoise.icecream_crop', '', 'IceCream predict cube', 'empty = 144 (no patch pattern); 72 = faster',
+     'choice:72:96:144'),
 ]
 ADVANCED_KEYS = [a[0] for a in ADVANCED]
 # also settable with --set, but shown elsewhere in the GUI (not in the Advanced card)
 SET_ONLY = [('segment.input', 'raw', 'Segment on', 'raw or a denoise method',
-             'choice:raw:denoised:n2n:ddw:iso:cryocare:icecream:cryocare_icecream'),
+             'choice:raw:denoised:n2n:ddw:iso:cryocare:icecream:cryocare_icecream:cryocare_iso'),
             ('denoise.destripe_first', 'false', 'Destripe before denoising', 'true | false', 'bool')]
 
 

@@ -135,6 +135,9 @@ def cmd_post(args):
             cfg['segment']['input'] = args.segment_input
     if args.destripe_first is not None:         # for this run only
         cfg['denoise'] = dict(cfg.get('denoise') or {}, destripe_first=args.destripe_first)
+    for key in ('icecream_iterations', 'icecream_crop'):     # for this run only
+        if getattr(args, key, None):
+            cfg['denoise'] = dict(cfg.get('denoise') or {}, **{key: getattr(args, key)})
     ts = args.ts
     if args.best:
         from .status import best_tomograms
@@ -318,7 +321,7 @@ def build_parser():
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
     s.add_argument('--denoise', default=None, type=_denoise_arg, metavar='off|METHOD[,METHOD...]',
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves); '
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), cryocare_iso (iso on the cryoCARE tomograms); '
                         'several with commas run one after the other (e.g. icecream,cryocare_icecream); or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
@@ -357,7 +360,7 @@ def build_parser():
                         'folder or its parent (several: the one in use when the data was collected, by date); none = no gain')
     s.add_argument('--keep', default=None, help='text file with tilt-series names: link only these (e.g. a 2-TS test)')
     s.add_argument('--denoise', default=None, type=_denoise_arg, metavar='off|METHOD[,METHOD...]',
-                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves); '
+                   help='denoise after recon: iso (IsoNet2-like, fills missing wedge), ddw, n2n, cryocare (trained on this dataset), icecream (trained here, also fills the wedge; slow), cryocare_icecream (IceCream on cryoCARE-denoised halves), cryocare_iso (iso on the cryoCARE tomograms); '
                         'several with commas run one after the other (e.g. icecream,cryocare_icecream); or off (default)')
     s.add_argument('--segment', default=None,
                    help='easymode features to segment after recon, comma separated (e.g. membrane,ribosome), or off')
@@ -443,7 +446,7 @@ def build_parser():
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     _add_post_switches(s)
     s.add_argument('--method', type=_methods_arg, default=None, metavar='METHOD[,METHOD...]',
-                   help='denoise method(s) for this run: n2n, ddw, iso, cryocare, icecream, cryocare_icecream; '
+                   help='denoise method(s) for this run: n2n, ddw, iso, cryocare, icecream, cryocare_icecream, cryocare_iso; '
                         'several with commas run one after the other (default: denoise.method in the config); '
                         'output goes to <work>/denoised_<method>/')
     s.add_argument('--ts', nargs='+', default=None,
@@ -455,7 +458,7 @@ def build_parser():
                    help='easymode features to segment in this run, comma separated (e.g. membrane,ribosome,actin); '
                         'default: segment.features of easiermode.yaml (not changed)')
     s.add_argument('--segment-input', dest='segment_input', default=None,
-                   choices=['raw', 'denoised', 'n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'],
+                   choices=['raw', 'denoised', 'n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso'],
                    help='segment in this run the raw tomograms, or those of one denoise method (denoised = the first '
                         'method); output segmented/ for raw, segmented_<method>/ otherwise (default: segment.input)')
     s.add_argument('--destripe-first', dest='destripe_first', action='store_true', default=None,
@@ -464,6 +467,12 @@ def build_parser():
                         'denoise.destripe_first)')
     s.add_argument('--no-destripe-first', dest='destripe_first', action='store_false',
                    help='denoise Warp\'s tomograms as they are, for this run')
+    s.add_argument('--icecream-iterations', dest='icecream_iterations', type=int, default=None,
+                   help='icecream: training iterations on one GPU for this run (default: denoise.icecream_iterations, '
+                        'else 20000, about 4.6 h; 10000 is about 2.3 h); a model already trained is used as it is')
+    s.add_argument('--icecream-crop', dest='icecream_crop', type=int, choices=[72, 96, 144], default=None,
+                   help='icecream: cube size of the prediction for this run (default: denoise.icecream_crop, else 144); '
+                        '72 is IceCream\'s own: faster, but leaves a faint patch pattern')
     s.add_argument('--apply', action='store_true', help='actually run the switched-on stages')
     s.set_defaults(func=cmd_post)
 
@@ -527,7 +536,7 @@ def build_parser():
     s.add_argument('--input', default='denoised',
                    help='denoised (default: the newest denoised_<method>/), raw (the reconstructions; output '
                         'raw_destriped/) or a folder name in the work folder')
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso'], default=None,
                    help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
     s.add_argument('--apply', action='store_true', help='actually write the files')
     s.set_defaults(func=cmd_destripe)
@@ -537,9 +546,9 @@ def build_parser():
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     s.add_argument('--input', default='raw',
                    help='raw (default: the reconstructions; output raw_leveled/), a denoise method (n2n, ddw, iso, '
-                        'cryocare, icecream, cryocare_icecream: the newest denoised_<method>/), denoised (that of '
+                        'cryocare, icecream, cryocare_icecream, cryocare_iso: the newest denoised_<method>/), denoised (that of '
                         'denoise.method) or a folder name in the work folder; output <folder>_leveled/')
-    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream'], default=None,
+    s.add_argument('--method', choices=['n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso'], default=None,
                    help='with --input denoised: which denoised_<method>/ (default: denoise.method)')
     s.add_argument('--both', action='store_true',
                    help='also turn about X (default: only about the tilt axis, where FIB lamellae are tilted)')

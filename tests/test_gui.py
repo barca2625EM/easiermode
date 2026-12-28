@@ -229,3 +229,12 @@ def test_several_denoise_methods(tmp_path):
     assert 'tick at least one method' in ' '.join(gui.post_check(w, _post(p_method='')))
     (tmp_path / 'easiermode.yaml').write_text('denoise:\n  enabled: true\n  method: [icecream, iso]\n')
     assert gui.from_config(str(tmp_path / 'easiermode.yaml'))['denoise'] == 'icecream,iso'
+
+
+def test_post_icecream_options(tmp_path):
+    w = str(tmp_path)
+    (tmp_path / 'easiermode.yaml').write_text('x')
+    c = gui.post_commands(w, _post(p_method='icecream', p_ic_iter='10000', p_ic_crop='144'))[0]
+    assert '--icecream-iterations 10000 --icecream-crop 144' in c
+    assert '--icecream' not in gui.post_commands(w, _post(p_ic_iter='10000'))[0]      # cryocare: not used
+    assert any('IceCream training' in b for b in gui.post_check(w, _post(p_method='icecream', p_ic_iter='500')))

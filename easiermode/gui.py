@@ -29,16 +29,19 @@ def UTF8_ENV():
     not \\u2588 escapes, also where the locale is not UTF-8)."""
     return dict(os.environ, PYTHONIOENCODING='utf-8')
 
-DENOISE = ('off', 'cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
+DENOISE = ('off', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso', 'iso', 'ddw', 'n2n')
 DENOISE_HELP = {'off': 'no denoising',
                 'cryocare': 'trained on this dataset; removes only noise (best for measuring)',
                 'icecream': 'trained here; also fills the missing wedge, smoother (good for segmenting myelin); slow',
                 'cryocare_icecream': 'cryoCARE, then IceCream on its halves: cleanest myelin, removes the most signal; '
                                      'slowest; also writes denoised_cryocare/ to compare',
+                'cryocare_iso': 'cryoCARE, then iso (pretrained) on its tomograms: fills the wedge, no second '
+                                'training; also writes denoised_cryocare/',
                 'iso': 'IsoNet2-like, pretrained; fills the missing wedge',
                 'ddw': 'DeepDeWedge, pretrained',
                 'n2n': 'noise2noise, pretrained (needs half maps)'}
-DENOISE_ORDER = ('cryocare', 'icecream', 'cryocare_icecream', 'iso', 'ddw', 'n2n')
+DENOISE_ORDER = ('cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso', 'iso', 'ddw', 'n2n')
+MAKE_CC = ('cryocare_icecream', 'cryocare_iso')     # they also write the cryoCARE-only tomograms (denoised_cryocare/)
 
 
 def method_text(text):
@@ -70,17 +73,19 @@ DEFAULTS.update({'ds_first': False, 'ds_first_loaded': False})  # denoise.destri
 
 
 def without_doubles(methods):
-    """cryocare_icecream also makes the cryoCARE-only tomograms (denoised_cryocare/): cryocare is then left out."""
+    """cryocare_icecream and cryocare_iso also make the cryoCARE-only tomograms (denoised_cryocare/): cryocare is
+    then left out."""
     ms = list(methods)
-    return [m for m in ms if m != 'cryocare'] if 'cryocare_icecream' in ms else ms
+    return [m for m in ms if m != 'cryocare'] if any(m in ms for m in MAKE_CC) else ms
 
 
 def seg_choices(methods):
-    """What "Segment on" offers: raw and the methods ticked under Denoise (cryocare_icecream also writes
-    denoised_cryocare/, so cryocare comes with it)."""
+    """What "Segment on" offers: raw and the methods ticked under Denoise (cryocare_icecream and cryocare_iso also
+    write denoised_cryocare/, so cryocare comes with them)."""
     out = ['raw'] + list(methods)
-    if 'cryocare_icecream' in out and 'cryocare' not in out:
-        out.insert(out.index('cryocare_icecream') + 1, 'cryocare')
+    first = [m for m in out if m in MAKE_CC]
+    if first and 'cryocare' not in out:
+        out.insert(out.index(first[0]) + 1, 'cryocare')
     return out
 
 
@@ -335,7 +340,8 @@ def from_config(path):
 
 POST_DEFAULTS = {'p_denoise_on': True, 'p_method': 'cryocare', 'p_segment': False, 'p_features': 'membrane',
                  'p_seg_input': 'denoised', 'p_which': 'all', 'p_best': '5', 'p_ts': '', 'p_destripe': False,
-                 'p_level': False, 'p_level_on': 'raw', 'p_level_both': False, 'p_destripe_first': False}
+                 'p_level': False, 'p_level_on': 'raw', 'p_level_both': False, 'p_destripe_first': False,
+                 'p_ic_iter': '', 'p_ic_crop': ''}
 METHODS = DENOISE[1:]
 TS_RE = re.compile(r'^[A-Za-z0-9_.*?\[\]-]+$')
 
@@ -360,6 +366,11 @@ def post_check(work, p):
         bad.append('nothing to do: tick Denoise, Segment, Destripe or Level')
     if (p['p_denoise_on'] or p['p_destripe']) and not method_text(p['p_method']):
         bad.append('denoise: tick at least one method')
+    it = str(p.get('p_ic_iter') or '').strip()
+    if it and not (it.isdigit() and 1000 <= int(it) <= 500000):
+        bad.append('IceCream training: give 1000-500000 iterations (or leave empty: easiermode.yaml, else 20000)')
+    if str(p.get('p_ic_crop') or '').strip() not in ('', '72', '96', '144'):
+        bad.append('IceCream predict cube: 72, 96 or 144 (or empty)')
     if p.get('p_destripe_first') and not p['p_denoise_on']:
         bad.append('"Destripe first" works with "Denoise now": tick it too, or untick "Destripe first"')
     if p['p_segment'] and not split_features(p['p_features']):
@@ -395,6 +406,10 @@ def post_commands(work, p):
     a += ['--denoise'] if p['p_denoise_on'] else ['--no-denoise']
     if p['p_denoise_on']:
         a += ['--destripe-first'] if p.get('p_destripe_first') else ['--no-destripe-first']
+        if 'icecream' in ' '.join(ms):
+            for key, flag in (('p_ic_iter', '--icecream-iterations'), ('p_ic_crop', '--icecream-crop')):
+                if str(p.get(key) or '').strip():
+                    a += [flag, str(p[key]).strip()]
     if p['p_segment']:
         a += ['--segment', '--features', ','.join(split_features(p['p_features'])), '--segment-input',
               p['p_seg_input']]
@@ -672,9 +687,9 @@ def main(work=None):
         busy = [False]
 
         def show(ms):
-            dup = 'cryocare_icecream' in ms             # it makes denoised_cryocare/ too: cryocare is greyed out
+            dup = [m for m in ms if m in MAKE_CC]       # they make denoised_cryocare/ too: cryocare is greyed out
             cbw['cryocare'].state(['disabled'] if dup else ['!disabled'])
-            helpw['cryocare'].config(text='made by cryocare_icecream too (denoised_cryocare/)' if dup
+            helpw['cryocare'].config(text='made by %s too (denoised_cryocare/)' % ' and '.join(dup) if dup
                                      else DENOISE_HELP['cryocare'])
             for m in DENOISE_ORDER:
                 num[m].config(text='%d.' % (ms.index(m) + 1) if m in ms and len(ms) > 1 else '')
@@ -1158,7 +1173,9 @@ def main(work=None):
         cost = '\n'.join(estimate.text(
             estimate.count_tilt_series(v['src'].strip(), v['keep'].strip()), len(list_gpus() or []),
             v['missalignment'], method_text(v['denoise']),
-            len(split_features(v['features'])) if v['segment'] else 0, estimate.where()))
+            len(split_features(v['features'])) if v['segment'] else 0, estimate.where(),
+            str(v.get('adv:denoise.icecream_iterations') or '').strip() or None,
+            str(v.get('adv:denoise.icecream_crop') or '').strip() or None))
         if not messagebox.askokcancel('Start?', 'This starts:\n\n%s --apply\n\n%s\n\n%s\n\nIt runs while this window '
                                       'is open; closing the window stops it (finished steps are kept; "Continue" '
                                       'goes on later).' % (c, '\n'.join(plan), cost)):
@@ -1247,6 +1264,18 @@ def main(work=None):
                     variable=var['p_destripe_first']).pack(anchor='w')
     ttk.Checkbutton(cn, text='Destripe the denoised tomograms (horizontal bands; CPU, about 1 min per tomogram; '
                              '-> denoised_<method>_destriped/)', variable=var['p_destripe']).pack(anchor='w')
+    icr = ttk.Frame(cn)
+    icr.pack(anchor='w', pady=(6, 0))
+    ttk.Label(icr, text='IceCream: training iterations').pack(side='left')
+    ttk.Combobox(icr, textvariable=var['p_ic_iter'], values=('', '10000', '20000', '50000'), width=8).pack(
+        side='left', padx=(6, 12))
+    ttk.Label(icr, text='predict cube').pack(side='left')
+    ttk.Combobox(icr, textvariable=var['p_ic_crop'], values=('', '72', '144'), width=5, state='readonly').pack(
+        side='left', padx=(6, 12))
+    ttk.Label(cn, text='IceCream and cryocare_icecream. Empty = as in easiermode.yaml (else 20000 iterations, about '
+                       '4.6 h on 1 GPU, and cube 144). 10000 = about 2.3 h, 50000 = about 11.5 h; cube 72 is faster '
+                       'but leaves a faint patch pattern. A model already trained is used as it is.',
+              style='Hint.TLabel').pack(anchor='w')
     _, cs = card(qbody, 'Segment')
     srow = ttk.Frame(cs)
     srow.pack(fill='x')

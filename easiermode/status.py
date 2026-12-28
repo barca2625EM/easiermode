@@ -47,7 +47,7 @@ def denoise_steps(method):
     the order they run. how: 'epoch' (keras Epoch k/n), 'tqdm' (k/n [time<left]), 'files:<folder>' (tomograms
     written so far into that temporary folder) or ''."""
     steps = []
-    if method in ('cryocare', 'cryocare_icecream'):
+    if method in ('cryocare', 'cryocare_icecream', 'cryocare_iso'):
         steps += [('cryocare/extract.log', 'cryoCARE: preparing training data', ''),
                   ('cryocare/train.log', 'cryoCARE training', 'epoch'),
                   ('cryocare/predict.log', 'cryoCARE denoising', 'files:cryocare/predict_tmp')]
@@ -257,7 +257,7 @@ def post_stages(cfg, work, n_expected=None):
             state = _state(k, n)
             detail = 'tomograms %s -> %s/%s' % (_progress(k, n), dm['output'], '' if len(d['methods']) == 1 else
                                                 ' (method %d of %d)' % (i + 1, len(d['methods'])))
-            if state != 'done' and m in ('cryocare', 'icecream', 'cryocare_icecream'):
+            if state != 'done' and m in ('cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso'):
                 now, pc = denoise_now(work, m, n)
                 if now:                                  # training or halves: no tomogram yet, but running
                     state = 'running'
