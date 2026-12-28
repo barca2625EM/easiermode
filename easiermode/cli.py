@@ -223,8 +223,10 @@ def cmd_copy_view(args):
 
 def cmd_export(args):
     from .export import run_export
-    opts = {k: v for k, v in (('half', args.slices and args.slices // 2), ('step', args.every), ('size', args.height),
-                              ('ms', args.ms)) if v}
+    opts = {k: v for k, v in (('step', args.every), ('size', args.height), ('ms', args.ms),
+                              ('quality', args.quality)) if v}
+    if args.slices is not None:
+        opts['half'] = args.slices // 2                    # 0: all slices
     return run_export(args.work, fmt=args.format, version=args.version, compare=args.compare, to=args.to,
                       all_ts=args.all, redo=args.redo, apply=args.apply, opts=opts)
 
@@ -575,9 +577,12 @@ def build_parser():
     s.add_argument('--compare', help='another version beside it, e.g. reconstruction')
     s.add_argument('--to', help='folder for the files (default: <work>/export); they go into a sub-folder '
                                 '<version>[_vs_<other>]_<format> there')
-    s.add_argument('--slices', type=int, help='how many slices around the middle (default 200)')
+    s.add_argument('--slices', type=int, help='only this many slices around the middle (default: all, the whole '
+                                              'tomogram from bottom to top)')
     s.add_argument('--every', type=int, help='every n-th slice (default 4)')
-    s.add_argument('--height', type=int, help='picture height in px (default 400)')
+    s.add_argument('--quality', default='standard', help='small (400 px), standard (800 px, default) or full (the '
+                                                        "tomogram's own size, best for movies)")
+    s.add_argument('--height', type=int, help='picture size in px, instead of the one of --quality')
     s.add_argument('--ms', type=int, help='time per frame in ms (default 80)')
     s.add_argument('--all', action='store_true', help='also the tilt series excluded in the Tomograms tab')
     s.add_argument('--redo', action='store_true', help='make again the files that exist')

@@ -14,10 +14,11 @@ One file per tilt series, <to>/<version>[_vs_<other>]_<format>/<tilt series>_<ve
   gif   the same through Z as a GIF: opens anywhere, but 3x bigger and 64 gray levels.
   png   one picture: the middle of the tomogram.
   tif   the frames through Z (up only) as an 8-bit TIFF stack: for Fiji / ImageJ.
-The frames are those of "Save GIF..." in the large view of the Tomograms tab: each the mean of 5 slices, the
-middle 200 slices, every 4th, up and down again (movies and GIFs), 400 px high; --compare puts another version
-beside it. Tilt series excluded in the Tomograms tab (tomogram_choice.txt) are left out unless --all. Files that
-exist are kept (--redo makes them again). Without --apply it only shows the plan. The tomograms are only read:
+The frames are those of "Save GIF..." in the large view of the Tomograms tab: the whole XY field, each the mean of
+5 slices, the whole tomogram from bottom to top (--slices N: only N slices around the middle), every 4th slice (a
+GIF goes up and down again); --quality small (400 px), standard (800 px, default) or full (the tomogram's own size,
+sharpest); --compare puts another version beside it. Tilt series excluded in the Tomograms tab
+(tomogram_choice.txt) are left out unless --all. Files that exist are kept (--redo makes them again). Without --apply it only shows the plan. The tomograms are only read:
 each is read whole once (about 1 GB), so run it where the data are (on the HPC in a Slurm job, not on a submit
 node); through a network share it is slow.
 """
@@ -33,7 +34,29 @@ FORMATS = ('mp4', 'mov', 'gif', 'png', 'tif')
 WHAT = {'mp4': 'movie (MP4, H.264): Mac, Windows, PowerPoint, browsers', 'mov': 'movie (QuickTime MOV)',
         'gif': 'GIF: opens anywhere, 3x bigger', 'png': 'one picture: the middle (PNG)',
         'tif': 'TIFF stack through Z (Fiji / ImageJ)'}
-DEFAULTS = {'half': 100, 'step': 4, 'size': 400, 'ms': 80, 'depth': 5, 'both_ways': True, 'crf': 20}
+DEFAULTS = {'half': 0, 'step': 4, 'size': 800, 'ms': 80, 'depth': 5, 'both_ways': True, 'crf': 18}
+# Quality: picture height (longest side, px; 0 = the tomogram's own size, no binning) and the movie's crf (lower =
+# better, bigger). Tested on a 1066 x 758 tomogram: at 400 px the myelin layers blur; the height matters far more
+# than the crf. MP4 of 98 frames, one panel: small 3 MB, standard 12 MB, full 31 MB.
+QUALITY = {'small': (400, 23), 'standard': (800, 18), 'full': (0, 14)}
+
+
+def options(opts=None):
+    """DEFAULTS with opts; opts['quality'] (small / standard / full) sets size and crf unless they are given."""
+    opts = dict(opts or {})
+    q = opts.pop('quality', None)
+    o = dict(DEFAULTS)
+    if q:
+        if q not in QUALITY:
+            raise ValueError('quality %s: one of %s' % (q, ', '.join(QUALITY)))
+        o['size'], o['crf'] = QUALITY[q]
+    o.update(opts)
+    return o
+
+
+def size_for(o, path):
+    """The picture size: o['size'], or the tomogram's longest side when it is 0 (full)."""
+    return o['size'] or max(tv.shape(path)[1:])
 
 
 def ffmpeg():
@@ -65,8 +88,9 @@ def pick_version(work, version=None):
 
 def zs(nz, o, movie=True):
     """The slice numbers of the frames (0-based)."""
-    z = list(range(max(0, nz // 2 - o['half']), min(nz, nz // 2 + o['half']), max(1, int(o['step']))))
-    if movie and o['both_ways'] and len(z) > 2:
+    a, b = (0, nz) if o['half'] <= 0 else (max(0, nz // 2 - o['half']), min(nz, nz // 2 + o['half']))  # 0: all
+    z = list(range(a, b, max(1, int(o['step']))))
+    if movie and o['both_ways'] and len(z) > 2:           # GIFs: up and down again (a movie player can scrub)
         z = z + z[-2:0:-1]
     return z
 
@@ -74,7 +98,7 @@ def zs(nz, o, movie=True):
 def plan(work, fmt='mp4', version=None, compare=None, to=None, all_ts=False, redo=False, opts=None):
     """{'format', 'version', 'compare', 'to', 'jobs': [(ts, [paths], out)], 'skip_exist', 'skip_excluded',
     'missing', 'mb', 'ffmpeg'}. to: the sub-folder <to or <work>/export>/<version>[_vs_<other>]_<format>."""
-    o = dict(DEFAULTS, **(opts or {}))
+    o = options(opts)
     fmt = fmt.lower().lstrip('.')
     if fmt == 'tiff':
         fmt = 'tif'
@@ -95,8 +119,9 @@ def plan(work, fmt='mp4', version=None, compare=None, to=None, all_ts=False, red
         raise ValueError('a movie needs ffmpeg, which is not found (update the easiermode env: USER_GUIDE.md; '
                          'or choose gif)')
     tag = version + ('_vs_' + compare if compare else '')
+    q = '' if o['size'] == DEFAULTS['size'] else '_full' if not o['size'] else '_%dpx' % o['size']
     base = os.path.abspath(os.path.expanduser(to)) if to else os.path.join(work, 'export')
-    to = os.path.join(base, '%s_%s' % (tag, fmt))            # one sub-folder per version and format
+    to = os.path.join(base, '%s_%s%s' % (tag, fmt, q))       # one sub-folder per version, format (and size)
     ex = set() if all_ts else set(tv.excluded(work))
     out = {'format': fmt, 'version': version, 'compare': compare, 'to': to, 'jobs': [], 'skip_exist': [],
            'skip_excluded': [], 'missing': [], 'mb': 0.0, 'ffmpeg': exe, 'opts': o}
@@ -118,23 +143,25 @@ def plan(work, fmt='mp4', version=None, compare=None, to=None, all_ts=False, red
         out['jobs'].append((ts, paths, f))
     if out['jobs']:
         shapes = [tv.shape(p) for p in out['jobs'][0][1]]
-        n = 1 if fmt == 'png' else len(zs(shapes[0][0], o, movie=fmt != 'tif'))
-        one = tv.gif_mb(shapes, o['size'], n) / 0.7               # bytes per pixel per frame: 1 for an image
-        per = {'gif': 0.7, 'mp4': 0.25, 'mov': 0.25, 'png': 0.7, 'tif': 1.0}[fmt]
+        n = 1 if fmt == 'png' else len(zs(shapes[0][0], o, movie=fmt == 'gif'))
+        one = tv.gif_mb(shapes, size_for(o, out['jobs'][0][1][0]), n) / 0.7   # bytes per pixel per frame
+        movie = 0.2 * 2 ** ((20 - o['crf']) / 6.0)                # MP4 of noisy tomograms: bytes per pixel (measured)
+        per = {'gif': 0.7, 'mp4': movie, 'mov': movie, 'png': 0.7, 'tif': 1.0}[fmt]
         out['mb'] = one * per * len(out['jobs'])
     return out
 
 
 def frames_of(ts, paths, labels, fmt, o):
-    panels = [(tv.stack(p, o['size']), tv.shape(p)[0]) for p in paths]
+    size = size_for(o, paths[0])
+    panels = [(tv.stack(p, size), tv.shape(p)[0]) for p in paths]
     nz = panels[0][1]
-    z = zs(nz, o, movie=fmt != 'tif')
+    z = zs(nz, o, movie=fmt == 'gif')
     if fmt == 'png':
         z0 = z1 = nz // 2
         step, both = 1, False
     else:
-        z0, z1, step, both = z[0], max(z), o['step'], fmt != 'tif' and o['both_ways']
-    return tv.gif_frames(panels, z0, z1, step, o['size'], labels=['%s  %s' % (ts, labels[0])] + labels[1:],
+        z0, z1, step, both = z[0], max(z), o['step'], fmt == 'gif' and o['both_ways']
+    return tv.gif_frames(panels, z0, z1, step, size, labels=['%s  %s' % (ts, labels[0])] + labels[1:],
                          both_ways=both, depth=o['depth'])
 
 
@@ -145,7 +172,8 @@ def write_movie(frames, path, ms, exe, crf=20):
     tmp = path + '.part' + os.path.splitext(path)[1]
     cmd = [exe, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', '%dx%d' % (w, h),
            '-r', '%.3f' % (1000.0 / ms), '-i', '-', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2:color=white',
-           '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', str(crf), '-movflags', '+faststart', tmp]
+           '-c:v', 'libx264', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-crf', str(crf),
+           '-movflags', '+faststart', tmp]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         for f in frames:

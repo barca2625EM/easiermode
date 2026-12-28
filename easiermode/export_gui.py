@@ -56,8 +56,8 @@ def build(root, nb, tk, ttk, filedialog, messagebox, page, card, FAM, current):
              font=SMALL, fg=GRAY, bg=bg, justify='left', wraplength=900).grid(row=0, column=0, columnspan=4,
                                                                              sticky='w', pady=(0, 8))
     v = {'version': tk.StringVar(value=''), 'compare': tk.StringVar(value='(none)'),
-         'format': tk.StringVar(value='mp4'), 'slices': tk.StringVar(value='200'), 'every': tk.StringVar(value='4'),
-         'height': tk.StringVar(value='400'), 'ms': tk.StringVar(value='80'), 'to': tk.StringVar(value='')}
+         'format': tk.StringVar(value='mp4'), 'slices': tk.StringVar(value='all'), 'every': tk.StringVar(value='4'),
+         'quality': tk.StringVar(value='standard'), 'ms': tk.StringVar(value='80'), 'to': tk.StringVar(value='')}
     allv, redo = tk.BooleanVar(value=False), tk.BooleanVar(value=False)
     ttk.Label(c1, text='Tomograms').grid(row=1, column=0, sticky='w')
     vbox = ttk.Combobox(c1, textvariable=v['version'], state='readonly', width=34)
@@ -73,40 +73,48 @@ def build(root, nb, tk, ttk, filedialog, messagebox, page, card, FAM, current):
     fmt_say = tk.StringVar(value='')
     tk.Label(fr, textvariable=fmt_say, font=SMALL, fg=GRAY, bg=bg).pack(side='left', padx=(6, 0))
     nums = ttk.Frame(c1)
-    nums.grid(row=4, column=1, columnspan=3, sticky='w', pady=2)
-    for k, lab in (('slices', 'slices (middle)'), ('every', 'every n-th'), ('height', 'height px'),
+    nums.grid(row=5, column=1, columnspan=3, sticky='w', pady=2)
+    for k, lab in (('slices', 'slices around the middle (all = the whole tomogram)'), ('every', 'every n-th'),
                    ('ms', 'ms per frame')):
         ttk.Entry(nums, textvariable=v[k], width=6).pack(side='left')
         ttk.Label(nums, text=lab).pack(side='left', padx=(4, 14))
-    ttk.Label(c1, text='Frames').grid(row=4, column=0, sticky='w')
-    ttk.Label(c1, text='Save into').grid(row=5, column=0, sticky='w')
-    tk.Label(c1, text='(a sub-folder per version and format)', font=SMALL, fg=GRAY, bg=bg).grid(row=5, column=3,
+    ttk.Label(c1, text='Frames').grid(row=5, column=0, sticky='w')
+    ttk.Label(c1, text='Quality').grid(row=4, column=0, sticky='w')
+    qf = ttk.Frame(c1)
+    qf.grid(row=4, column=1, columnspan=3, sticky='w', pady=2)
+    for q, lab in (('small', 'Small (400 px)'), ('standard', 'Standard (800 px)'),
+                   ('full', 'Full size (sharpest, biggest)')):
+        ttk.Radiobutton(qf, text=lab, value=q, variable=v['quality']).pack(side='left', padx=(0, 12))
+    ttk.Label(c1, text='Save into').grid(row=6, column=0, sticky='w')
+    tk.Label(c1, text='(a sub-folder per version and format)', font=SMALL, fg=GRAY, bg=bg).grid(row=6, column=3,
                                                                                             sticky='w', padx=(6, 0))
-    ttk.Entry(c1, textvariable=v['to']).grid(row=5, column=1, sticky='we', pady=2)
+    ttk.Entry(c1, textvariable=v['to']).grid(row=6, column=1, sticky='we', pady=2)
 
     def pick():
         q = filedialog.askdirectory(title='Folder for the files', initialdir=v['to'].get() or st['work'] or
                                     os.path.expanduser('~'))
         if q:
             v['to'].set(q)
-    ttk.Button(c1, text='Browse...', command=pick).grid(row=5, column=2, padx=(6, 0))
+    ttk.Button(c1, text='Browse...', command=pick).grid(row=6, column=2, padx=(6, 0))
     ticks = ttk.Frame(c1)
-    ticks.grid(row=6, column=1, columnspan=3, sticky='w', pady=(2, 0))
+    ticks.grid(row=7, column=1, columnspan=3, sticky='w', pady=(2, 0))
     ttk.Checkbutton(ticks, text='also the excluded ones (Tomograms tab)', variable=allv).pack(side='left')
     ttk.Checkbutton(ticks, text='make again the files that exist', variable=redo).pack(side='left', padx=(14, 0))
     info = tk.StringVar(value='Open a project.')
     tk.Label(c1, textvariable=info, fg=BLUE, bg=bg, justify='left', wraplength=900).grid(
-        row=7, column=0, columnspan=4, sticky='w', pady=(10, 6))
+        row=8, column=0, columnspan=4, sticky='w', pady=(10, 6))
     btns = ttk.Frame(c1)
-    btns.grid(row=8, column=0, columnspan=4, sticky='w')
+    btns.grid(row=9, column=0, columnspan=4, sticky='w')
 
     def opts():
         o = {}
-        for k, key, lo in (('slices', 'half', 2), ('every', 'step', 1), ('height', 'size', 50), ('ms', 'ms', 20)):
-            x = int(float(v[k].get()))
+        for k, key, lo in (('slices', 'half', 0), ('every', 'step', 1), ('ms', 'ms', 20)):
+            t = v[k].get().strip().lower()
+            x = 0 if k == 'slices' and t == 'all' else int(float(t))
             if x < lo:
                 raise ValueError('%s: at least %d' % (k, lo))
             o[key] = x // 2 if k == 'slices' else x
+        o['quality'] = v['quality'].get()
         return o
 
     def replan(*a):
