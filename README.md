@@ -68,6 +68,7 @@ easiermode gui
 | **Maps** | SerialEM maps with the tilt series on them |
 | **Tomograms** | look at the results, keep or exclude, GIFs, tidy up |
 | **Export** | an MP4 movie, GIF, PNG or TIFF of every tomogram, to show them without a viewer; Copy for viewing |
+| **Video** | a ChimeraX movie of one tomogram with its segmentations (slice through Z, surfaces build up, turn, clip), set while watching a preview; needs ChimeraX |
 
 Viewer only: the Setup window's **"Open the viewer"**, or `easiermode view <working folder>`.
 

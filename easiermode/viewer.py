@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode view / easiermode maps: only the viewers, no tools needed (scripts/easy_install.sh --viewer-only).
 
-  easiermode view [folder]   the Maps, Tomograms and Export tabs of easiermode gui alone (SerialEM maps with the
+  easiermode view [folder]   the Maps, Tomograms, Export and Video tabs of easiermode gui alone (SerialEM maps with the
                              tilt series on them; tomograms, versions, segmentation on top, keep/exclude, GIFs;
                              movies / pictures of every tomogram and Copy for viewing).
                              folder: a working folder (opens Tomograms), or a folder with SerialEM maps or one
@@ -57,7 +57,7 @@ def maps_main(folder=None):
 
 
 def main(folder=None):
-    """The Maps, Tomograms and Export tabs alone."""
+    """The Maps, Tomograms, Export and Video tabs alone."""
     got = _window('easiermode view')
     if not got:
         return 1
@@ -99,10 +99,13 @@ def main(folder=None):
     from . import export_gui
     export_show = export_gui.build(root, nb, tk, ttk, filedialog, messagebox, page, card, fam,
                                    lambda: show.work() or work.get())
+    from . import video_gui
+    video_show = video_gui.build(root, nb, tk, ttk, filedialog, messagebox, page, card, fam,
+                                 lambda: show.work() or work.get())
 
     def changed(e):
         name = nb.tab(nb.select(), 'text')
-        {'Maps': maps_show, 'Export': export_show}.get(name, show)()
+        {'Maps': maps_show, 'Export': export_show, 'Video': video_show}.get(name, show)()
     nb.bind('<<NotebookTabChanged>>', changed, add='+')
     if f and not project and (os.path.isfile(f) or mapview.maps(f)):
         root.after(100, lambda: goto_maps(f))     # a map folder or a file: the Maps tab

@@ -231,6 +231,12 @@ def cmd_export(args):
                       all_ts=args.all, redo=args.redo, apply=args.apply, opts=opts)
 
 
+def cmd_video(args):
+    from .video import run_video
+    return run_video(args.work, ts_list=args.ts, like_ts=args.like, version=args.version, to=args.to,
+                     apply=args.apply)
+
+
 def cmd_maps(args):
     from .viewer import maps_main
     return maps_main(args.folder)
@@ -588,6 +594,20 @@ def build_parser():
     s.add_argument('--redo', action='store_true', help='make again the files that exist')
     s.add_argument('--apply', action='store_true', help='really make them (default: only show the plan)')
     s.set_defaults(func=cmd_export)
+
+    s = sub.add_parser('video', help='a ChimeraX movie of a tomogram with its segmentations (slice up through Z, '
+                       'segmentations build up, turn, end angle, clip sweep), with the settings saved in the Video '
+                       'tab; needs ChimeraX; into <work>/export/<version>_video/; dry-run unless --apply')
+    s.add_argument('--work', required=True, help='the working folder of the project (only read, except export/)')
+    s.add_argument('--ts', nargs='+', help='tilt series (default: those with saved settings in '
+                                           '<work>/export/video_settings/)')
+    s.add_argument('--like', help='use the saved settings of this tilt series for the others (levels, colours, '
+                                  'angles), with their own Z ranges')
+    s.add_argument('--version', help='which tomograms for tilt series without saved settings (default: the first '
+                                     'denoised version)')
+    s.add_argument('--to', help='folder for the movies (default: <work>/export)')
+    s.add_argument('--apply', action='store_true', help='really make them (default: only show the plan)')
+    s.set_defaults(func=cmd_video)
 
     s = sub.add_parser('maps', help='only the SerialEM map window: grid and lamella montages stitched as SerialEM shows '
                                     'them, where each tilt series was taken, zoom, contrast, Save PNG (no IMOD needed); '

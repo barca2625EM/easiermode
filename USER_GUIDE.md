@@ -531,6 +531,22 @@ as a whole). Each tomogram is read whole once (about 1 GB; 5-30 s on a local dis
 the data are; on the HPC that is a Slurm job (an interactive desktop counts), not the submit node. The movies use
 ffmpeg from `imageio-ffmpeg` in the easiermode env; an env made earlier gets it when you run
 `scripts/easy_install.sh --apply` again (or `pip install imageio-ffmpeg` in it).
+The **Video tab** (also in `easiermode view`; or `easiermode video --work <working folder> --apply`) makes a
+ChimeraX movie of one tomogram with its segmentations: the tomogram as one slice going up through Z, then down again
+while the segmentations (surfaces) build up behind it, the tomogram hidden and the segmentations turned once around,
+a move to an end angle and a clipping plane sweeping through. It needs **ChimeraX** (free for academic use) on the
+computer that makes it, e.g. a workstation: the movie is drawn in a ChimeraX window that closes itself (graphics
+card: a 40 s movie at 1920x1080 in about 2.5 min); without a screen ChimeraX draws on the CPU, about 20x slower.
+Set the looks while watching a preview (ChimeraX draws it off screen in 1-3 s): the tomogram's contrast, step and Z
+range; for each segmentation level (easymode's are 0-255: about 128), colour, dust size and step ("Add a
+segmentation file..." takes others, e.g. from AIS or Amira; another grid or pixel size is put on the tomogram's
+grid); the end angle and the clip range. "Work on a copy on this computer" first copies the tomogram and the
+segmentations of that tilt series to a local folder (default `~/easiermode_video_cache/`; a file that is there is
+not copied again): much faster than reading them over a network share. "Make movie" saves the settings in
+`<work>/export/video_settings/<tilt series>.json` and writes `<work>/export/<version>_video/<tilt series>_<version>.mp4`
+with its ChimeraX script (`.cxc`: open it in ChimeraX to make the movie there again). `easiermode video` makes the
+movies of the tilt series with saved settings (`--ts` names others, `--like <tilt series>` uses one's settings for
+all).
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
@@ -873,10 +889,11 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n, cryocare, icecream, cryocare_icecream, or several with commas, one after the other), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
-| `gui` | the window: Tools, Projects, Project, Post, Maps, Tomograms and Export tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
-| `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps, Tomograms and Export tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
+| `gui` | the window: Tools, Projects, Project, Post, Maps, Tomograms, Export and Video tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
+| `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps, Tomograms, Export and Video tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `copy-view` | copy what the viewer needs of a project (tomograms, denoised, segmentation, report) to another place, e.g. a laptop: `--work <working folder> --to <folder>`, `--what` to pick versions; dry-run unless `--apply` |
 | `export` | one movie (`--format mp4` default, `mov`), `gif`, picture (`png`, the middle) or TIFF stack (`tif`) per tomogram, to show them without a viewer: `--work <working folder>`, `--version`, `--compare <other version>` beside it, `--to <folder>` (default `<work>/export`; the files go into a sub-folder `<version>[_vs_<other>]_<format>` there), `--quality small|standard|full`, `--slices` (only N slices around the middle; default all), `--every`, `--height`, `--ms`; skips excluded tilt series (`--all` takes them) and files that exist (`--redo`); dry-run unless `--apply` |
+| `video` | a ChimeraX movie of a tomogram with its segmentations (slice up through Z, segmentations build up, turn, end angle, clip sweep) with the settings saved in the Video tab: `--work <working folder>`, `--ts` (default: the tilt series with saved settings), `--like <tilt series>` (its settings for the others), `--version`, `--to`; needs ChimeraX; dry-run unless `--apply` |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 | `level` | turn finished tomograms so that a tilted lamella lies flat (angle from WarpTools' CTF plane) into `raw_leveled/` or `denoised_<method>_leveled/` (CPU) |
