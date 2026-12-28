@@ -19,5 +19,7 @@ dependencies:
   - pillow                # pictures of the Tomograms tab (thumbnails, large view, GIF)
   - pytest>=7
   - pip
+  - pip:
+      - imageio-ffmpeg    # ffmpeg for the movies of the Export tab (MP4 / MOV); a small static build, also for macOS
 variables:
   PYTHONNOUSERSITE: "1"    # never use packages from ~/.local (pip install --user) in this env

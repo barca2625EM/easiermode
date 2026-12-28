@@ -1465,6 +1465,9 @@ def main(work=None):
                 nb.select(t)
         maps_show(path)
     tomo_show.goto_maps = goto_maps
+    from . import export_gui
+    export_show = export_gui.build(root, nb, tk, ttk, filedialog, messagebox, page, card, FAM,
+                                   lambda: tomo_show.work() or var['work'].get())
 
     # ---------------- Projects tab (second, after Tools: where you start) ----------------
     def tab_named(name):
@@ -1531,6 +1534,8 @@ def main(work=None):
             maps_show()
         elif name == 'Tomograms':
             tomo_show()
+        elif name == 'Export':
+            export_show()
     nb.bind('<<NotebookTabChanged>>', tab_changed, add='+')
     if work or os.path.isfile(os.path.expanduser('~/.easiermode/settings.yaml')):
         nb.select(tab_named('Project') if work else tab_named('Projects'))    # set up already (Tools stays first)

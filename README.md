@@ -67,6 +67,7 @@ easiermode gui
 | **Post** | denoise, segment, destripe or level (turn a tilted lamella flat) finished tomograms |
 | **Maps** | SerialEM maps with the tilt series on them |
 | **Tomograms** | look at the results, keep or exclude, GIFs, tidy up |
+| **Export** | an MP4 movie, GIF, PNG or TIFF of every tomogram, to show them without a viewer; Copy for viewing |
 
 Viewer only: the Setup window's **"Open the viewer"**, or `easiermode view <working folder>`.
 

@@ -180,6 +180,8 @@ fi
 conda activate "$ENV"
 if [ $MAC = 1 ]; then PYTHONNOUSERSITE=1 pip install -q --no-deps -e "$REPO"   # all it needs is in the env
 else PYTHONNOUSERSITE=1 pip install -q -e "$REPO"; fi
+# ffmpeg for the movies of the Export tab (an env made before it was in environment.yml does not have it)
+python -c 'import imageio_ffmpeg' 2>/dev/null || PYTHONNOUSERSITE=1 pip install -q imageio-ffmpeg
 easiermode --version
 
 if [ $VIEWER = 1 ]; then

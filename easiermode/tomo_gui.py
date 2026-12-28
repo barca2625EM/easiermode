@@ -1228,5 +1228,6 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         return out | set(raw[t] for t in out if t in raw)  # also the raw-data names (green on the maps)
     on_show.names = names
     on_show.src = lambda: project_src()
+    on_show.work = lambda: st['work']               # the project open here (the Export tab starts from it)
     on_show.goto_maps = None          # set by the window that has a Maps tab
     return on_show

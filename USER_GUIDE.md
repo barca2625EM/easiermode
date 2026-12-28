@@ -516,7 +516,19 @@ per tilt series for the whole project). It shows the size and the free space fir
 is new. The copy is marked in its `easiermode.yaml` (`viewer_copy:`): it opens in the Tomograms tab, and
 `run`/`post` refuse it (they work on the original). Keep/exclude ticked on a copy stays in the copy. The SerialEM
 maps are not copied: the Maps tab reads them from the raw data folder, also when that share is mounted under
-another path (e.g. `/Volumes/<share>` on a Mac).
+another path (e.g. `/Volumes/<share>` on a Mac). The Export tab has the same "Copy for viewing..." button.
+The **Export tab** (also in `easiermode view`; or `easiermode export --work <working folder> --format mp4 --apply`)
+makes one file per tomogram of a version, to show them to people who have no viewer: **MP4** (a short movie through
+Z, H.264: opens on a Mac in QuickTime and Keynote, on Windows, in PowerPoint, browsers and chats; about 3x smaller
+than a GIF), **MOV** (the same movie for QuickTime), **GIF** (opens anywhere; bigger, 64 gray levels), **PNG** (one
+picture: the middle) or **TIF** (the frames as a stack for Fiji / ImageJ). "Beside them" puts another version next
+to it (e.g. the reconstruction). Each frame is the mean of 5 slices: the middle 200 slices, every 4th, up and down
+again, 400 px high (all can be changed). It shows the plan first (how many files, about how many MB), leaves out the
+tilt series excluded in the Tomograms tab, keeps files that exist, and writes only into the folder you choose
+(default `<work>/export/`). Each tomogram is read whole once (about 1 GB; 5-30 s on a local disk), so run it where
+the data are; on the HPC that is a Slurm job (an interactive desktop counts), not the submit node. The movies use
+ffmpeg from `imageio-ffmpeg` in the easiermode env; an env made earlier gets it when you run
+`scripts/easy_install.sh --apply` again (or `pip install imageio-ffmpeg` in it).
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
@@ -569,9 +581,10 @@ The "Maps (SerialEM)..." button of the Tomograms tab goes there too.
 
 Only want to look, without the tools (another lab, a laptop)? "Viewer only" in the Setup window
 (`bash scripts/setup_gui.sh`), or `bash scripts/easy_install.sh --viewer-only --apply`, installs just the
-easiermode env (about 1 GB, 3 min). Then "Open the viewer" there, or `easiermode view <working folder or raw folder>`, opens the Maps and
-Tomograms tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the Tomograms tab
-writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder).
+easiermode env (about 1 GB, 3 min). Then "Open the viewer" there, or `easiermode view <working folder or raw folder>`, opens the Maps,
+Tomograms and Export tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the
+Tomograms tab writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder; Export writes into the
+folder you choose).
 
 **On a Mac** (Apple or Intel chip; the viewer only: making tomograms needs Linux and an NVIDIA GPU):
 1. Install Miniforge for macOS (https://github.com/conda-forge/miniforge, the `arm64` installer for an Apple chip,
@@ -858,9 +871,10 @@ Two commands are all most people need:
 |---|---|
 | `run` | everything from the raw data: settings, links, gain, reconstruction, validation, then denoise/segment if asked; run it again after a change and it redoes only what the change needs |
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n, cryocare, icecream, cryocare_icecream, or several with commas, one after the other), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
-| `gui` | the window: Tools, Projects, Project, Post, Maps and Tomograms tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
-| `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps and Tomograms tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
+| `gui` | the window: Tools, Projects, Project, Post, Maps, Tomograms and Export tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
+| `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps, Tomograms and Export tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `copy-view` | copy what the viewer needs of a project (tomograms, denoised, segmentation, report) to another place, e.g. a laptop: `--work <working folder> --to <folder>`, `--what` to pick versions; dry-run unless `--apply` |
+| `export` | one movie (`--format mp4` default, `mov`), `gif`, picture (`png`, the middle) or TIFF stack (`tif`) per tomogram, to show them without a viewer: `--work <working folder>`, `--version`, `--compare <other version>` beside it, `--to <folder>` (default `<work>/export`), `--slices`, `--every`, `--height`, `--ms`; skips excluded tilt series (`--all` takes them) and files that exist (`--redo`); dry-run unless `--apply` |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 | `level` | turn finished tomograms so that a tilted lamella lies flat (angle from WarpTools' CTF plane) into `raw_leveled/` or `denoised_<method>_leveled/` (CPU) |

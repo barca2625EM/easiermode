@@ -221,6 +221,14 @@ def cmd_copy_view(args):
     return run_copy_view(args.work, args.to, what=what, apply=args.apply)
 
 
+def cmd_export(args):
+    from .export import run_export
+    opts = {k: v for k, v in (('half', args.slices and args.slices // 2), ('step', args.every), ('size', args.height),
+                              ('ms', args.ms)) if v}
+    return run_export(args.work, fmt=args.format, version=args.version, compare=args.compare, to=args.to,
+                      all_ts=args.all, redo=args.redo, apply=args.apply, opts=opts)
+
+
 def cmd_maps(args):
     from .viewer import maps_main
     return maps_main(args.folder)
@@ -557,6 +565,23 @@ def build_parser():
                                   '(default: all; the report is always copied)')
     s.add_argument('--apply', action='store_true', help='really copy (default: only show the plan)')
     s.set_defaults(func=cmd_copy_view)
+
+    s = sub.add_parser('export', help='a movie (mp4, mov), GIF, picture (png) or TIFF stack of every tomogram of a '
+                       'project, to show them without a viewer; into <work>/export/; dry-run unless --apply')
+    s.add_argument('--work', required=True, help='the working folder of the project (only read, except export/)')
+    s.add_argument('--format', default='mp4', help='mp4 (default), mov, gif, png (the middle) or tif (stack for Fiji)')
+    s.add_argument('--version', help='which tomograms: reconstruction or denoised_<method> (default: the first '
+                                     'denoised version, else the reconstruction)')
+    s.add_argument('--compare', help='another version beside it, e.g. reconstruction')
+    s.add_argument('--to', help='folder for the files (default: <work>/export)')
+    s.add_argument('--slices', type=int, help='how many slices around the middle (default 200)')
+    s.add_argument('--every', type=int, help='every n-th slice (default 4)')
+    s.add_argument('--height', type=int, help='picture height in px (default 400)')
+    s.add_argument('--ms', type=int, help='time per frame in ms (default 80)')
+    s.add_argument('--all', action='store_true', help='also the tilt series excluded in the Tomograms tab')
+    s.add_argument('--redo', action='store_true', help='make again the files that exist')
+    s.add_argument('--apply', action='store_true', help='really make them (default: only show the plan)')
+    s.set_defaults(func=cmd_export)
 
     s = sub.add_parser('maps', help='only the SerialEM map window: grid and lamella montages stitched as SerialEM shows '
                                     'them, where each tilt series was taken, zoom, contrast, Save PNG (no IMOD needed); '
