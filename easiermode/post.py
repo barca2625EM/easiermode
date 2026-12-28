@@ -486,9 +486,11 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         elif is_cc:
             log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram; '
                 'segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, gpus[0], n_raw))
-        else:
+        elif d['enabled']:
             log('    cost: GPU %s; about 3 min per tomogram for denoise (tta 4) and about 1-3 min per tomogram per '
                 'feature for segment (%d tomograms now)' % (gpus, n_raw))
+        else:
+            log('    cost: GPU %s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, n_raw))
     return p, problems, warnings
 
 

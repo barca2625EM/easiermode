@@ -429,6 +429,8 @@ def build(root, nb, tk, ttk, filedialog, messagebox, page, card, FAM, current):
         else:
             s = video.load(st['work'], ts)
             how = 'saved settings'
+            if s and s.get('added'):
+                how += ' + new segmentations found: %s' % ', '.join(s['added'])
             if not s or (ver and s.get('version') != ver) or not os.path.exists(s.get('tomo', '')):
                 try:
                     s = video.defaults(st['work'], ts, ver or None)

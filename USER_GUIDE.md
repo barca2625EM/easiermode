@@ -548,7 +548,9 @@ a move to an end angle and a clipping plane sweeping through. It needs **Chimera
 computer that makes it, e.g. a workstation: the movie is drawn in a ChimeraX window that closes itself (graphics
 card: a 40 s movie at 1920x1080 in about 2.5 min); without a screen ChimeraX draws on the CPU, about 20x slower.
 Set the looks while watching a preview (ChimeraX draws it off screen in 1-3 s): the tomogram's contrast, step and Z
-range; for each segmentation level (easymode's are 0-255: about 128), colour, dust size and step ("Add a
+range; the easymode segmentations of that tilt series (every `segmented*/` folder, e.g. `segmented_cryocare_iso/`)
+are listed by themselves, also ones made after its settings were saved; for each segmentation level (easymode's
+are 0-255: about 128), colour, dust size and step ("Add a
 segmentation file..." takes others, e.g. from AIS or Amira; another grid or pixel size is put on the tomogram's
 grid); the end angle and the clip range. "Work on a copy on this computer" first copies the tomogram and the
 segmentations of that tilt series to a local folder (default `~/easiermode_video_cache/`; a file that is there is
@@ -839,7 +841,9 @@ show the order), a few tilt series only (`--ts TS_14_ts_001 TS_11_ts_001`), or s
 (`--segment`; `--features membrane,mitochondrion` segments several features in one run, `--segment-input
 raw|<method>` picks the tomograms: raw, or those of one denoise method such as `cryocare_icecream` (`denoised` =
 the first method); the result goes to `segmented/` for raw and `segmented_<method>/` otherwise, so they do not
-overwrite each other; both override easiermode.yaml for this run only). On an HPC cluster:
+overwrite each other; both override easiermode.yaml for this run only). To segment tomograms denoised in an
+earlier run, leave denoise off (`--no-denoise`, gui: "Denoise now" unticked) and pick their method under
+`--segment-input` (gui "Segment on" lists every method whose `denoised_<method>/` has tomograms). On an HPC cluster:
 `easiermode sbatch post --config <working folder>/easiermode.yaml --apply` writes the job script to submit.
 
 ### 8f. Cleaning up (free disk space)

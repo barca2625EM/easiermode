@@ -57,6 +57,35 @@ def cc_output(p):
     return 'denoised_cryocare' + p['denoise'].get('halves_dir', HALVES)[len(HALVES):]
 
 
+def cc_folder(p):
+    """The cryoCARE-only folder this run uses, chosen as for denoise.method cryocare: the newest of
+    denoised_cryocare/, _2, _3 ... unless its files are older than the tomograms (then the next free name), so
+    tomograms denoised before are found and used; cc_output(p) itself with denoise.overwrite."""
+    base = cc_output(p)
+    if p['denoise'].get('overwrite'):
+        return base
+    from .post import fresh_output
+    return fresh_output(p['work'], base, p['raw_dir'], p['patterns'])
+
+
+def cc_plan_folder(p, cc_state):
+    """cc_folder(p), or the next free name when the cryoCARE model is trained again and that folder holds
+    tomograms of the earlier model (cryocare.run keeps them and writes to a new folder)."""
+    f = cc_folder(p)
+    if cc_state != 'ok' and not p['denoise'].get('overwrite') and glob.glob(os.path.join(p['work'], f, '*.mrc')):
+        base = cc_output(p)
+        f = next(n for n in [base] + ['%s_%d' % (base, k) for k in range(2, 1000)]
+                 if not os.path.isdir(os.path.join(p['work'], n)))
+    return f
+
+
+def _cc_settings(p):
+    """Deep copy of p for cryocare.run: method cryocare into cc_folder(p) (a new folder if it trains again)."""
+    pc = copy.deepcopy(p)
+    pc['denoise'].update(output=cc_folder(p), asked_output=cc_output(p), method='cryocare')
+    return pc
+
+
 def half_out(work, name, root=HALVES):
     """(even, odd) cryoCARE-denoised halves of the tomogram file <name>."""
     return icecream.half_paths(work, None, name, root)
@@ -132,13 +161,13 @@ def plan(p, gpus):
     if ic_state != 'ok':                # IceCream training needs the halves of its tilt series too (as run())
         need += [n for n in icecream.train_set(ok, cryocare.read_pass_list(work), d.get(icecream.TRAIN_KEY))[0]
                  if n not in need]
-    cc_out = os.path.join(work, cc_output(p))
-    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(cc_out, n))]
+    cc_dir = cc_plan_folder(p, cc_state)
+    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(work, cc_dir, n))]
     lines = ['    [denoise   RUN ] cryoCARE, then IceCream on the cryoCARE-denoised halves:',
              '                     1. cryoCARE model: %s' % (
                  'trained before (%s, on %d tilt series)' % (cryocare.model_path(work), len(cc_on))
                  if cc_state == 'ok' else 'train it (about 1 h, once per project)'),
-             '                        cryoCARE-only tomograms -> %s/: %s' % (cc_output(p),
+             '                        cryoCARE-only tomograms -> %s/: %s' % (cc_dir,
                  '%d to do (about 2-3 min each; to compare)' % len(cc_todo) if d.get('cryocare_full', True)
                  else 'skipped (denoise.cryocare_full: false)'),
              '                     2. cryoCARE on each half alone: %d tomograms -> %s/even|odd/ (about 5 min each%s)'
@@ -161,8 +190,7 @@ def run(p, cc_runner, ic_runner, gpus):
     if not names:
         cc_runner.say('ERROR: cryocare_icecream: no tomogram with odd/even halves')
         return 1
-    pc = copy.deepcopy(p)               # cryoCARE: its own model and output, as denoise.method cryocare
-    pc['denoise'].update(output=cc_output(p), asked_output=None, method='cryocare')
+    pc = _cc_settings(p)                # cryoCARE: its own model and output, as denoise.method cryocare
     code = cryocare.run(pc, cc_runner, gpus[0], predict=d.get('cryocare_full', True))
     if code:
         return code
@@ -182,9 +210,10 @@ def run(p, cc_runner, ic_runner, gpus):
     return icecream.run(p, ic_runner, gpus, dname=DIR, hroot=hroot(p))
 
 
-def iso_input(p):
-    """p for the iso step of cryocare_iso: easymode denoise --method iso reads the cryoCARE-denoised tomograms."""
-    return dict(p, raw_dir=cc_output(p), denoise=dict(p['denoise'], method='iso'))
+def iso_input(p, cc_dir):
+    """p for the iso step of cryocare_iso: easymode denoise --method iso reads the cryoCARE-denoised tomograms in
+    cc_dir."""
+    return dict(p, raw_dir=cc_dir, denoise=dict(p['denoise'], method='iso'))
 
 
 def iso_plan(p, gpus, command):
@@ -196,17 +225,18 @@ def iso_plan(p, gpus, command):
     if names and not ok:
         problems.append('cryocare_iso needs the odd/even half tomograms (recon.halfmaps: true, then step 8)')
     cc_state, cc_on = cryocare.model_state(work, raw_dir)
-    cc_out = os.path.join(work, cc_output(p))
-    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(cc_out, n))]
+    cc_dir = cc_plan_folder(p, cc_state)
+    cc_todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(work, cc_dir, n))]
     out = os.path.join(work, d['output'])
     todo = [n for n in ok if d['overwrite'] or not os.path.isfile(os.path.join(out, n))]
     lines = ['    [denoise   RUN ] cryoCARE, then iso (IsoNet2-like, pretrained) on the cryoCARE-denoised tomograms:',
              '                     1. cryoCARE model: %s' % (
                  'trained before (%s, on %d tilt series)' % (cryocare.model_path(work), len(cc_on))
                  if cc_state == 'ok' else 'train it (about 1 h, once per project)'),
-             '                        cryoCARE tomograms -> %s/: %d to do (about 2-3 min each)' % (
-                 cc_output(p), len(cc_todo)),
-             '                     2. %s' % command(iso_input(p), gpus, p['patterns'][0]),
+             '                        cryoCARE tomograms -> %s/: %d to do (about 2-3 min each)%s' % (
+                 cc_dir, len(cc_todo), '; %d there already, used as they are' % (len(ok) - len(cc_todo))
+                 if len(cc_todo) < len(ok) else ''),
+             '                     2. %s' % command(iso_input(p, cc_dir), gpus, p['patterns'][0]),
              '                        iso -> %s/: %d tomograms (about 3 min each), %s' % (
                  d['output'], len(todo), 'existing files overwritten' if d['overwrite'] else 'existing files kept')]
     return lines, problems
@@ -219,14 +249,16 @@ def iso_run(p, cc_runner, em_runner, gpus, command):
     if not [n for n in names if n not in missing]:
         cc_runner.say('ERROR: cryocare_iso: no tomogram with odd/even halves')
         return 1
-    pc = copy.deepcopy(p)
-    pc['denoise'].update(output=cc_output(p), asked_output=None, method='cryocare')
+    pc = _cc_settings(p)
     code = cryocare.run(pc, cc_runner, gpus[0], predict=True)
     if code:
         return code
-    em_runner.say('cryocare_iso: iso on the cryoCARE-denoised tomograms in %s/ -> %s/' % (
-        cc_output(p), p['denoise']['output']))
-    pi = iso_input(p)
+    cc_dir, d = pc['denoise']['output'], p['denoise']      # the folder cryoCARE really wrote (new if it trained again)
+    if not d['overwrite']:      # iso results older than these cryoCARE tomograms stay; the new ones go to a new folder
+        from .post import fresh_output
+        d['output'] = fresh_output(p['work'], d.get('asked_output') or d['output'], cc_dir, p['patterns'])
+    em_runner.say('cryocare_iso: iso on the cryoCARE-denoised tomograms in %s/ -> %s/' % (cc_dir, d['output']))
+    pi = iso_input(p, cc_dir)
     for x in p['patterns']:
         code = code or em_runner.run(command(pi, gpus, x))[0]
     return code

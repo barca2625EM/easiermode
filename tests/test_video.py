@@ -84,3 +84,24 @@ def test_preview_with_chimerax(tmp_path):
     assert ok, m
     from PIL import Image
     assert Image.open(png).size == video.PREVIEW
+
+
+def test_saved_settings_get_new_segmentations(tmp_path):
+    w = _project(tmp_path)
+    s = video.defaults(w, 'TS_1')
+    video.save(w, s)
+    t = os.path.getmtime(video.settings_path(w, 'TS_1'))
+    os.utime(video.settings_path(w, 'TS_1'), (t - 100, t - 100))     # saved before the new segmentation
+    seg = np.zeros((40, 60, 50), np.int8)
+    seg[15:20, 10:30, 10:30] = 126
+    os.makedirs(os.path.join(w, 'segmented_cryocare_iso'))
+    with mrcfile.new(os.path.join(w, 'segmented_cryocare_iso', 'TS_1_10.00Apx__microtubule.mrc')) as m:
+        m.set_data(seg)
+    back = video.load(w, 'TS_1')
+    assert back['added'] == ['microtubule (segmented_cryocare_iso)']
+    assert [g['name'] for g in back['segs']] == ['membrane', 'microtubule (segmented_cryocare_iso)']
+    assert back['segs'][1]['level'] == 63 and back['segs'][1]['on']
+    assert 'added' not in video.original(back)
+    back['segs'].pop(1)                                               # removed on purpose and saved: stays out
+    video.save(w, back)
+    assert video.load(w, 'TS_1')['added'] == []

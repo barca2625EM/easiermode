@@ -113,3 +113,39 @@ def test_cryocare_iso_in_the_gui_lists():
     from easiermode import gui
     assert gui.without_doubles(['cryocare', 'cryocare_iso']) == ['cryocare_iso']
     assert gui.seg_choices(['cryocare_iso']) == ['raw', 'cryocare_iso', 'cryocare']
+
+
+def test_cryocare_iso_uses_the_newest_cryocare_folder_and_a_new_one_after_training(tmp_path):
+    import shutil
+    import time
+    from easiermode.post import denoise_command
+    _tomos(tmp_path, ['TS_1', 'TS_2'])
+    w = str(tmp_path)
+
+    def settings():
+        return {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+                'denoise': {'output': 'denoised_cryocare_iso', 'overwrite': False, 'method': 'cryocare_iso', 'tta': 4}}
+    r = _Runner(w)
+    assert chain.iso_run(settings(), r, r, [0], denoise_command) == 0
+    # the cryoCARE tomograms are in denoised_cryocare_2/ (e.g. made by method cryocare): found and used
+    shutil.move(os.path.join(w, 'denoised_cryocare'), os.path.join(w, 'denoised_cryocare_2'))
+    os.makedirs(os.path.join(w, 'denoised_cryocare'))
+    p = settings()
+    text = '\n'.join(chain.iso_plan(p, [0], denoise_command)[0])
+    assert 'denoised_cryocare_2/: 0 to do' in text and "--data 'denoised_cryocare_2/" in text
+    r = _Runner(w)
+    assert chain.iso_run(p, r, r, [0], denoise_command) == 0
+    assert not [c for c in r.cmds if 'cryoCARE_' in c]
+    assert "--data 'denoised_cryocare_2/" in [c for c in r.cmds if c.startswith('easymode denoise')][0]
+    # the tomograms were remade: cryoCARE trains again into a new folder and iso reads that one
+    later = time.time() + 100
+    for sub in ('', 'even', 'odd'):
+        for n in ('TS_1', 'TS_2'):
+            os.utime(os.path.join(w, RAW, sub, '%s_10.00Apx.mrc' % n), (later, later))
+    p = settings()
+    assert 'denoised_cryocare_3/: 2 to do' in '\n'.join(chain.iso_plan(p, [0], denoise_command)[0])
+    r = _Runner(w)
+    assert chain.iso_run(p, r, r, [0], denoise_command) == 0
+    assert [c for c in r.cmds if 'cryoCARE_train' in c]
+    assert sorted(os.listdir(os.path.join(w, 'denoised_cryocare_3'))) == ['TS_1_10.00Apx.mrc', 'TS_2_10.00Apx.mrc']
+    assert "--data 'denoised_cryocare_3/" in [c for c in r.cmds if c.startswith('easymode denoise')][0]

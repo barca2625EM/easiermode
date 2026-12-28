@@ -79,14 +79,46 @@ def without_doubles(methods):
     return [m for m in ms if m != 'cryocare'] if any(m in ms for m in MAKE_CC) else ms
 
 
-def seg_choices(methods):
-    """What "Segment on" offers: raw and the methods ticked under Denoise (cryocare_icecream and cryocare_iso also
-    write denoised_cryocare/, so cryocare comes with them)."""
+def seg_choices(methods, have=()):
+    """What "Segment on" offers: raw, the methods ticked under Denoise (cryocare_icecream and cryocare_iso also
+    write denoised_cryocare/, so cryocare comes with them) and the methods whose tomograms are in the project
+    already (have: denoised before, also when Denoise is not ticked now)."""
     out = ['raw'] + list(methods)
     first = [m for m in out if m in MAKE_CC]
     if first and 'cryocare' not in out:
         out.insert(out.index(first[0]) + 1, 'cryocare')
-    return out
+    return out + [m for m in have if m not in out]
+
+
+_HERE = {}
+
+
+def denoised_here(work, fresh=False):
+    """{method: (folder, number of .mrc)} of the denoise methods whose tomograms are in the project already: the
+    newest denoised_<method>/ (_2, _3 ...) as post and level use it. One listing of the work folder and one of each
+    such folder; kept per work folder until fresh=True (when a list opens or a run is checked)."""
+    work = str(work or '').strip()
+    if not work or not os.path.isdir(work):
+        return {}
+    if fresh or work not in _HERE:
+        from .post import existing_denoised
+        try:
+            names = set(os.listdir(work))
+        except OSError:
+            names = set()
+        out = {}
+        for m in DENOISE_ORDER:
+            if 'denoised_%s' % m not in names:
+                continue
+            f = existing_denoised(work, m)
+            try:
+                n = len([x for x in os.listdir(os.path.join(work, f)) if x.endswith('.mrc')])
+            except OSError:
+                n = 0
+            if n:
+                out[m] = (f, n)
+        _HERE[work] = out
+    return _HERE[work]
 
 
 def level_folder(choice, methods=()):
@@ -376,11 +408,14 @@ def post_check(work, p):
     if p['p_segment'] and not split_features(p['p_features']):
         bad.append('segmentation: tick at least one feature')
     si = p.get('p_seg_input') or 'denoised'
-    if p['p_segment'] and si not in ('raw', 'denoised') and si not in seg_choices(method_text(p['p_method'])):
-        bad.append('segmentation: "Segment on %s": tick %s under Denoise (or segment the raw tomograms)' % (si, si))
+    have = list(denoised_here(work, fresh=True)) if (p['p_segment'] or p.get('p_level')) else []
+    if p['p_segment'] and si not in ('raw', 'denoised') and si not in seg_choices(method_text(p['p_method']), have):
+        bad.append('segmentation: "Segment on %s": there are no %s tomograms in the project yet; tick %s under '
+                   'Denoise (or segment the raw tomograms)' % (si, si, si))
     lo = p.get('p_level_on') or 'raw'
-    if p.get('p_level') and lo != 'raw' and lo not in seg_choices(method_text(p['p_method'])):
-        bad.append('level: "Level the tomograms of %s": tick %s under Denoise (or level the raw tomograms)' % (lo, lo))
+    if p.get('p_level') and lo != 'raw' and lo not in seg_choices(method_text(p['p_method']), have):
+        bad.append('level: "Level the tomograms of %s": there are no %s tomograms in the project yet; tick %s under '
+                   'Denoise (or level the raw tomograms)' % (lo, lo, lo))
     bad += ['segmentation: %r is not an easymode feature name' % f for f in split_features(p['p_features'])
             if not re.match(r'^[a-z0-9_]+$', f)]
     if p['p_which'] == 'best':
@@ -649,23 +684,29 @@ def main(work=None):
         from_text()
         return box
 
-    def seg_on_row(parent, choice_var, get_methods, text='Segment on the tomograms of', folder=seg_folder):
+    def seg_on_row(parent, choice_var, get_methods, text='Segment on the tomograms of', folder=seg_folder,
+                   get_work=None):
         """'Segment on the tomograms of: [raw | a denoise method]  -> segmented_<method>/' (or another text and
-        output folder, e.g. for Level)."""
+        output folder, e.g. for Level). get_work: the project folder, whose tomograms denoised before are offered
+        too (also when no method is ticked now)."""
         row = ttk.Frame(parent)
         ttk.Label(row, text=text).pack(side='left')
         cb = ttk.Combobox(row, textvariable=choice_var, state='readonly', width=20)
         hint = ttk.Label(row, text='', style='Hint.TLabel')
 
-        def refresh(*a):
+        def refresh(*a, fresh=False):
             ms = get_methods()
-            if choice_var.get() not in seg_choices(ms):     # 'denoised' (= the first method) or a method unticked
+            here = denoised_here(get_work(), fresh) if get_work else {}
+            if choice_var.get() not in seg_choices(ms, here):    # 'denoised' (= the first method) or a method unticked
                 choice_var.set(ms[0] if ms and choice_var.get() == 'denoised' else 'raw')
                 return                                      # the trace calls refresh again
-            cb.config(values=seg_choices(ms))
-            hint.config(text='-> %s  (raw = not denoised; each choice has its own folder)'
-                        % folder(choice_var.get(), ms))
-        cb.config(postcommand=refresh)
+            cb.config(values=seg_choices(ms, here))
+            c = choice_var.get()
+            made = (' (made before: %s/, %d tomogram%s)' % (here[c][0], here[c][1], '' if here[c][1] == 1 else 's')
+                    if c in here and c not in ms else '')
+            hint.config(text='-> %s%s  (raw = not denoised; each choice has its own folder)'
+                        % (folder(c, ms), made))
+        cb.config(postcommand=lambda: refresh(fresh=True))
         cb.pack(side='left', padx=6)
         hint.pack(side='left')
         choice_var.trace_add('write', refresh)
@@ -1280,7 +1321,8 @@ def main(work=None):
     srow = ttk.Frame(cs)
     srow.pack(fill='x')
     ttk.Checkbutton(srow, text='Segment', variable=var['p_segment']).pack(side='left', padx=(0, 12))
-    pseg_row, pseg_later = seg_on_row(srow, var['p_seg_input'], lambda: method_text(var['p_method'].get()))
+    pseg_row, pseg_later = seg_on_row(srow, var['p_seg_input'], lambda: method_text(var['p_method'].get()),
+                                      get_work=lambda: var['work'].get())
     pseg_row.pack(side='left')
     var['p_method'].trace_add('write', pseg_later)
     feature_picker(cs, var['p_features']).pack(anchor='w', pady=(4, 0))
@@ -1289,7 +1331,8 @@ def main(work=None):
     lrow.pack(fill='x')
     ttk.Checkbutton(lrow, text='Level', variable=var['p_level']).pack(side='left', padx=(0, 12))
     plev_row, plev_later = seg_on_row(lrow, var['p_level_on'], lambda: method_text(var['p_method'].get()),
-                                      text='the tomograms of', folder=level_folder)
+                                      text='the tomograms of', folder=level_folder,
+                                      get_work=lambda: var['work'].get())
     plev_row.pack(side='left')
     var['p_method'].trace_add('write', plev_later)
     ttk.Checkbutton(cl, text='also about X (default: only about the tilt axis, where FIB lamellae are tilted)',

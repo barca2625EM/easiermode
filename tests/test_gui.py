@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
 """easiermode gui: the command builder, loading a config and reading easiermode status (no window needed)."""
 
+import os
+
 from easiermode import gui
 
 
@@ -238,3 +240,19 @@ def test_post_icecream_options(tmp_path):
     assert '--icecream-iterations 10000 --icecream-crop 144' in c
     assert '--icecream' not in gui.post_commands(w, _post(p_ic_iter='10000'))[0]      # cryocare: not used
     assert any('IceCream training' in b for b in gui.post_check(w, _post(p_method='icecream', p_ic_iter='500')))
+
+
+def test_segment_on_tomograms_denoised_before(tmp_path):
+    w = str(tmp_path)
+    (tmp_path / 'easiermode.yaml').write_text('x')
+    p = _post(p_denoise_on=False, p_method='', p_segment=True, p_seg_input='cryocare')
+    assert any('no cryocare tomograms' in b for b in gui.post_check(w, p))       # nothing denoised yet
+    for f in ('denoised_cryocare', 'denoised_cryocare_2', 'denoised_cryocare_iso'):
+        os.makedirs(os.path.join(w, f))
+    open(os.path.join(w, 'denoised_cryocare_2', 'TS_1_10.00Apx.mrc'), 'w').close()
+    here = gui.denoised_here(w, fresh=True)
+    assert here == {'cryocare': ('denoised_cryocare_2', 1)}             # empty folders are not offered
+    assert gui.seg_choices([], here) == ['raw', 'cryocare']
+    assert not [b for b in gui.post_check(w, p) if 'Segment on' in b]
+    c = gui.post_commands(w, p)[0]
+    assert '--no-denoise' in c and '--segment-input cryocare' in c

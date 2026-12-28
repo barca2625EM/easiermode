@@ -195,13 +195,38 @@ def auto(s, what=('contrast', 'z', 'clip')):
     return s
 
 
-def load(work, ts):
-    """The saved settings of a tilt series, or None."""
+def load(work, ts, add_new=True):
+    """The saved settings of a tilt series, or None. add_new: the easymode segmentations of this tilt series made
+    after the settings were saved (e.g. by a later easiermode post) are added, shown, with default level and
+    colour; their names are in s['added'] (not saved). Older ones not in the settings were removed on purpose and
+    stay out."""
+    p = settings_path(work, ts)
     try:
-        with open(settings_path(work, ts)) as fh:
-            return json.load(fh)
+        with open(p) as fh:
+            s = json.load(fh)
     except (OSError, ValueError):
         return None
+    if add_new:
+        s['added'] = add_segmentations(work, s, os.path.getmtime(p))
+    return s
+
+
+def add_segmentations(work, s, since=None):
+    """Add to s the easymode segmentations of s['ts'] (in <work>/segmented*/) that it does not have yet and that were
+    made after `since` (a time; None: all). Returns their names."""
+    have = set(g.get('src', g['path']) for g in s['segs'])
+    added = []
+    for name, f in sorted(tv.segmentations(work).get(s['ts'], {}).items()):
+        if f in have:
+            continue
+        try:
+            if since is not None and os.path.getmtime(f) <= since:
+                continue
+            s['segs'].append(segmentation(f, len(s['segs']), name))
+        except (OSError, ValueError):
+            continue
+        added.append(name)
+    return added
 
 
 def save(work, s):
@@ -270,6 +295,7 @@ def original(s):
     import copy
     t = copy.deepcopy(s)
     t.pop('local', None)
+    t.pop('added', None)
     if 'tomo_src' in t:
         t['tomo'] = t.pop('tomo_src')
     for g in t['segs']:
@@ -493,6 +519,8 @@ def run_video(work, ts_list=None, like_ts=None, version=None, to=None, apply=Fal
             else:
                 s = load(work, ts)
                 how = 'saved settings'
+                if s and s.get('added'):
+                    how += ' + new segmentations %s' % ', '.join(s['added'])
                 if s is None:
                     s, how = defaults(work, ts, version), 'default settings'
         except (ValueError, OSError) as e:
