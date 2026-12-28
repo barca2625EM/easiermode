@@ -101,15 +101,19 @@ def denoised_here(work, fresh=False):
     if not work or not os.path.isdir(work):
         return {}
     if fresh or work not in _HERE:
-        from .post import existing_denoised
+        from .post import FOLDER_SUFFIXES, existing_denoised, split_input
         try:
             names = set(os.listdir(work))
         except OSError:
             names = set()
+        keys = set()
+        for n in names:         # denoised_<method>[_destripe_first|_destriped][_2 ...]
+            k = re.sub(r'_\d+$', '', n[len('denoised_'):]) if n.startswith('denoised_') else ''
+            if k and split_input(k) and os.path.isdir(os.path.join(work, 'denoised_' + k)):
+                keys.add(k)
+        order = [m + x for m in DENOISE_ORDER for x in ('',) + tuple(reversed(FOLDER_SUFFIXES))]
         out = {}
-        for m in DENOISE_ORDER:
-            if 'denoised_%s' % m not in names:
-                continue
+        for m in [k for k in order if k in keys]:
             f = existing_denoised(work, m)
             try:
                 n = len([x for x in os.listdir(os.path.join(work, f)) if x.endswith('.mrc')])

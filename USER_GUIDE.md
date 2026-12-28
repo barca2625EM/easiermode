@@ -843,7 +843,9 @@ raw|<method>` picks the tomograms: raw, or those of one denoise method such as `
 the first method); the result goes to `segmented/` for raw and `segmented_<method>/` otherwise, so they do not
 overwrite each other; both override easiermode.yaml for this run only). To segment tomograms denoised in an
 earlier run, leave denoise off (`--no-denoise`, gui: "Denoise now" unticked) and pick their method under
-`--segment-input` (gui "Segment on" lists every method whose `denoised_<method>/` has tomograms). On an HPC cluster:
+`--segment-input` (gui "Segment on" lists every method whose `denoised_<method>/` has tomograms). Destriped
+folders are offered too, by their name after `denoised_`: `cryocare_destripe_first` (destriped before denoising),
+`iso_destriped` (destriped after); the result goes to `segmented_<that name>/`. On an HPC cluster:
 `easiermode sbatch post --config <working folder>/easiermode.yaml --apply` writes the job script to submit.
 
 ### 8f. Cleaning up (free disk space)

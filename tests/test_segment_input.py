@@ -106,3 +106,25 @@ def test_gui_segment_on(tmp_path):
 def test_cryocare_left_out_with_cryocare_icecream():
     assert gui.without_doubles(['cryocare', 'cryocare_icecream', 'iso']) == ['cryocare_icecream', 'iso']
     assert gui.without_doubles(['cryocare', 'iso']) == ['cryocare', 'iso']
+
+
+def test_segment_destriped_folders_made_before(tmp_path, monkeypatch):
+    for f in ('denoised_cryocare_destripe_first', 'denoised_iso_destriped', 'denoised_cryocare_icecream_destripe_first'):
+        (tmp_path / f).mkdir()
+        (tmp_path / f / 'TS_1_10.00Apx.mrc').write_text('')
+    (tmp_path / 'denoised_ddw').mkdir()                                   # empty: not offered
+    here = gui.denoised_here(str(tmp_path), fresh=True)
+    assert list(here) == ['cryocare_destripe_first', 'cryocare_icecream_destripe_first', 'iso_destriped']
+    assert post.split_input('cryocare_icecream_destripe_first') == ('cryocare_icecream', '_destripe_first')
+    assert post.split_input('cryocare_x') is None
+    seg = {'enabled': True, 'features': ['membrane'], 'input': 'cryocare_destripe_first'}
+    for first in (False, True):         # with destripe_first on, the name is not doubled
+        cfg = _cfg(tmp_path, denoise={'enabled': False, 'method': 'cryocare', 'destripe_first': first}, segment=seg)
+        p, problems, text = _plan(tmp_path, monkeypatch, cfg)
+        assert not problems, problems
+        assert "membrane --data 'denoised_cryocare_destripe_first/*_10.00Apx.mrc' --output " \
+               "segmented_cryocare_destripe_first" in text
+    cfg = _cfg(tmp_path, denoise={'enabled': False, 'method': 'iso'}, segment=dict(seg, input='iso_destripe_first'))
+    assert _plan(tmp_path, monkeypatch, cfg)[1]                           # no such folder: a problem
+    from easiermode import level
+    assert level.folders(_cfg(tmp_path), 'iso_destriped')[0] == 'denoised_iso_destriped'

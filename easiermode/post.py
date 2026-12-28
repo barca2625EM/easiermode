@@ -43,6 +43,20 @@ TRAINED_LABEL = {'cryocare': 'cryoCARE', 'icecream': 'IceCream'}
 TRAIN_TIME = {'cryocare': 'about 1 h, once per project',
               'icecream': 'about 4.6 h on 1 GPU, about half on 2; once per project'}
 SEGMENT_INPUTS = ('raw', 'denoised') + DENOISE_METHODS
+# denoised_<method><suffix>/ folders that can be segmented or leveled too: destriped before denoising, after, or both
+FOLDER_SUFFIXES = ('_destripe_first_destriped', '_destripe_first', '_destriped')
+
+
+def split_input(name):
+    """'cryocare_destripe_first' -> ('cryocare', '_destripe_first'); 'iso' -> ('iso', ''); None if name is not a
+    denoise method, with or without one of FOLDER_SUFFIXES."""
+    name = str(name or '').strip().lower()
+    for m in sorted(DENOISE_METHODS, key=len, reverse=True):
+        if name == m:
+            return m, ''
+        if name.startswith(m) and name[len(m):] in FOLDER_SUFFIXES:
+            return m, name[len(m):]
+    return None
 DENOISE_DEFAULTS = {'enabled': False, 'method': 'iso', 'output': None, 'overwrite': False, 'tta': 4,
                     'cryocare_train': None, 'icecream_train': None, 'icecream_iterations': None, 'icecream_crop': None,
                     'destripe': False, 'destripe_first': False, 'cryocare_full': True}
@@ -170,9 +184,10 @@ def post_settings(cfg, denoise=None, segment=None, method=None, ts=None):
     if g['enabled'] and not g['features']:
         raise PostError('segment.enabled is true but segment.features is empty (e.g. [membrane, ribosome])')
     g['input'] = str(g['input']).strip().lower()
-    if g['input'] not in SEGMENT_INPUTS:
-        raise PostError('segment.input is %r; use raw, denoised (the first denoise method) or a denoise method: %s'
-                        % (g['input'], ', '.join(DENOISE_METHODS)))
+    if g['input'] not in SEGMENT_INPUTS and not split_input(g['input']):
+        raise PostError('segment.input is %r; use raw, denoised (the first denoise method) or a denoise method: %s '
+                        '(or one with %s, for its denoised_<method>... folder)'
+                        % (g['input'], ', '.join(DENOISE_METHODS), ' / '.join(FOLDER_SUFFIXES)))
     # the denoise method whose tomograms are segmented (None = the raw tomograms)
     g['source'] = None if g['input'] == 'raw' else d['methods'][0] if g['input'] == 'denoised' else g['input']
     if g['source'] and str(g['output']).rstrip(os.sep) == SEGMENT_DEFAULTS['output']:
@@ -234,11 +249,16 @@ def segment_input_dir(p):
 
 
 def _with_first(p, method):
-    """method, or method + '_destripe_first' when denoise.destripe_first is on (its denoised_ folder)."""
-    if p['denoise'].get('destripe_first'):
+    """method, or method + '_destripe_first' when denoise.destripe_first is on (its denoised_ folder). A name that
+    already names a folder variant (cryocare_destripe_first, iso_destriped) is kept."""
+    if p['denoise'].get('destripe_first') and method in DENOISE_METHODS:
         from .destripe import FIRST_SUFFIX
         return method + FIRST_SUFFIX
     return method
+
+
+def d_first(p):
+    return bool(p['denoise'].get('destripe_first'))
 
 
 def segment_command(p, gpus, pattern=None):
@@ -371,7 +391,9 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
     if (chain.METHOD in made_now and p['denoise'].get('cryocare_full', True)) or chain.ISO in made_now:
         made_now.add('cryocare')                # cryocare_icecream and cryocare_iso also write denoised_cryocare/
     seg_dir = existing_denoised(work, _with_first(p, g['source'])) if g['source'] else None
-    if g['enabled'] and g['source'] and g['source'] not in made_now and _count(work, seg_dir, p['patterns']) == 0:
+    sm = split_input(g['source']) if g['source'] else None
+    made = bool(sm) and sm[0] in made_now and sm[1] in ('', '_destripe_first' if d_first(p) else '')
+    if g['enabled'] and g['source'] and not made and _count(work, seg_dir, p['patterns']) == 0:
         problems.append('segment on %s: %s/ has no tomograms and this run does not denoise with %s; tick %s under '
                         'denoise, or segment the raw tomograms' % (g['source'], seg_dir, g['source'], g['source']))
     gpus = p['gpu_list'] or [0]

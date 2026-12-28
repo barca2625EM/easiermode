@@ -457,10 +457,11 @@ def build_parser():
     s.add_argument('--features', default=None,
                    help='easymode features to segment in this run, comma separated (e.g. membrane,ribosome,actin); '
                         'default: segment.features of easiermode.yaml (not changed)')
-    s.add_argument('--segment-input', dest='segment_input', default=None,
-                   choices=['raw', 'denoised', 'n2n', 'ddw', 'iso', 'cryocare', 'icecream', 'cryocare_icecream', 'cryocare_iso'],
-                   help='segment in this run the raw tomograms, or those of one denoise method (denoised = the first '
-                        'method); output segmented/ for raw, segmented_<method>/ otherwise (default: segment.input)')
+    s.add_argument('--segment-input', dest='segment_input', default=None, metavar='raw|denoised|METHOD',
+                   help='segment in this run the raw tomograms, or those of one denoise method (n2n, ddw, iso, cryocare, '
+                        'icecream, cryocare_icecream, cryocare_iso; denoised = the first method), also as it was '
+                        'destriped: METHOD_destripe_first, METHOD_destriped (its denoised_METHOD..._/ folder); output '
+                        'segmented/ for raw, segmented_<that name>/ otherwise (default: segment.input)')
     s.add_argument('--destripe-first', dest='destripe_first', action='store_true', default=None,
                    help='remove horizontal bands from the tomograms and their even/odd halves BEFORE denoising '
                         '(-> recon_destripe_first/); output then denoised_<method>_destripe_first/ (default: '

@@ -114,11 +114,11 @@ def level_file(src, dst, n, both=False):
 def folders(cfg, inp, method=None):
     """(input folder, output folder, patterns), relative to the work folder. inp: raw | denoised (the newest
     denoised_<denoise.method>/) | a denoise method | a folder name."""
-    from .post import DENOISE_METHODS, existing_denoised, post_settings
+    from .post import DENOISE_METHODS, existing_denoised, post_settings, split_input
     from .destripe import folders as ds_folders
     p = post_settings(cfg, method=method)
     work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
-    if inp in DENOISE_METHODS:
+    if inp in DENOISE_METHODS or split_input(inp):    # also cryocare_destripe_first, iso_destriped ...
         src = existing_denoised(work, inp) or 'denoised_%s' % inp
     else:
         src = ds_folders(cfg, inp, method)[0]
