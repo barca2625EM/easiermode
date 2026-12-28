@@ -52,7 +52,9 @@ def project_src(work):
     try:
         import yaml
         with open(y) as fh:
-            return str(((yaml.safe_load(fh) or {}).get('project') or {}).get('src') or '')
+            src = str(((yaml.safe_load(fh) or {}).get('project') or {}).get('src') or '')
+        from .projects import here
+        return here(src)                    # the same share mounted elsewhere (e.g. /Volumes/<share> on a Mac)
     except Exception:
         return ''
 

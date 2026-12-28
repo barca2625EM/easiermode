@@ -125,3 +125,21 @@ def test_fmt_elapsed_and_log_path(tmp_path):
     assert [sg.fmt_elapsed(x) for x in (3, 245, 3720)] == ['3 s', '4 min 05 s', '1 h 02 min']
     p = sg.log_path(str(tmp_path), now=0)
     assert p.startswith(str(tmp_path / '.easiermode' / 'install_logs' / 'install_')) and p.endswith('.log')
+
+
+def test_a_mac_gets_the_viewer_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(sg.sys, 'platform', 'darwin')
+    assert 'only the viewer' in sg.machine({'PATH': ''})[2]
+    # easy_install.sh on a Mac (uname says Darwin): dry-run of a new folder, the viewer only, nothing made
+    import subprocess
+    shim = tmp_path / 'bin'
+    shim.mkdir()
+    (shim / 'uname').write_text('#!/bin/sh\necho Darwin\n')
+    (shim / 'uname').chmod(0o755)
+    new = tmp_path / 'sub' / '..' / 'em'
+    out = subprocess.run(['bash', os.path.join(sg.REPO, 'scripts', 'easy_install.sh'), '--folder', str(new)],
+                         capture_output=True, text=True, env=dict(os.environ, PATH='%s:%s' % (shim, os.environ['PATH'])))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert 'a Mac: only the viewer' in out.stdout and 'viewer: about 1 GB' in out.stdout
+    assert 'into %s)' % (tmp_path / 'em') in out.stdout              # .. removed without GNU readlink -m
+    assert not (tmp_path / 'em').exists() and 'dry-run' in out.stdout

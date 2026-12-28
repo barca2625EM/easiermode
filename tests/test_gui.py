@@ -47,9 +47,24 @@ def test_settings_are_loaded_from_an_existing_config(tmp_path):
                  'denoise:\n  enabled: true\n  method: cryocare\nsegment:\n  enabled: true\n'
                  '  features: [membrane, actin]\nmissalignment:\n  mode: pretrained\n')
     v = gui.from_config(str(p))
-    assert (v['src'], v['work'], v['dose'], v['thickness'], v['site']) == ('/data/raw', '/data/work', '3.7', '4000', 'hpc')
+    # /data/work does not exist here: the folder of the easiermode.yaml is the working folder (a project made on
+    # another computer, e.g. opened on a Mac through /Volumes/<share>)
+    assert (v['src'], v['work'], v['dose'], v['thickness'], v['site']) == ('/data/raw', str(tmp_path), '3.7', '4000', 'hpc')
     assert (v['denoise'], v['segment'], v['features'], v['missalignment'], v['gain']) == (
         'cryocare', True, 'membrane,actin', 'pretrained', '')
+
+
+def test_a_linux_project_opened_through_a_mounted_share(tmp_path, monkeypatch):
+    vol = tmp_path / 'Volumes' / 'labshare'
+    work = vol / 'scratch' / 'me' / 'proj'
+    raw = vol / 'raw' / 'set1'
+    work.mkdir(parents=True)
+    raw.mkdir(parents=True)
+    (work / 'easiermode.yaml').write_text('project:\n  src: /cluster/labshare/raw/set1\n'
+                                          '  work: /cluster/labshare/scratch/me/proj\n')
+    monkeypatch.setattr(gui.projects, 'mounted', lambda *a, **k: [('labshare', str(vol))])
+    v = gui.from_config(str(work / 'easiermode.yaml'))
+    assert (v['work'], v['src']) == (str(work), str(raw))
 
 
 STATUS = """Stages   (MissAlignment mode: off - skipped)

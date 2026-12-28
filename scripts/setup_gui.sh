@@ -5,7 +5,8 @@
 # It uses the Python of your conda base (it has Tkinter); nothing is installed by this line itself.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
-REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"   # also macOS
+REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
 PY=
 # the easiermode env first (its Tk has smooth fonts), then the conda base Python
 for base in "$(dirname "$(dirname "${CONDA_EXE:-/none/x/y}")")/envs/easiermode" "$HOME/miniforge3/envs/easiermode" \

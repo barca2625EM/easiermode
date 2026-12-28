@@ -54,3 +54,17 @@ def test_when():
     assert projects.when(now - 86400, now) == 'yesterday'
     assert projects.when(now - 30 * 86400, now) == '2026-11-23'
     assert projects.when(None) == ''
+
+
+def test_here_finds_the_same_share(tmp_path):
+    share = tmp_path / 'Volumes' / 'labshare'
+    (share / 'data' / 'run1').mkdir(parents=True)
+    shares = [('labshare', str(share))]
+    assert projects.here('/cluster/labshare/data/run1', shares) == str(share / 'data' / 'run1')
+    assert projects.here('/run/user/1/gvfs/smb-share:server=s,share=labshare/data/run1', shares) == \
+        str(share / 'data' / 'run1')
+    assert projects.here('/cluster/other/data/run1', shares) == '/cluster/other/data/run1'   # not found: as it was
+    assert projects.here(str(tmp_path), shares) == str(tmp_path)                             # exists: unchanged
+    v = tmp_path / 'V'
+    (v / 'a').mkdir(parents=True)
+    assert projects.mounted(str(v), str(tmp_path / 'nogvfs')) == [('a', str(v / 'a'))]

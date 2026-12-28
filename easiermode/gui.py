@@ -286,8 +286,11 @@ def from_config(path):
     v = dict(DEFAULTS)
     pr, ac = c.get('project') or {}, c.get('acquisition') or {}
     d, s = c.get('denoise') or {}, c.get('segment') or {}
-    v['src'] = str(pr.get('src') or '')
-    v['work'] = str(pr.get('work') or os.path.dirname(os.path.abspath(path)))
+    # A project made on another computer (e.g. Linux paths, opened on a Mac through /Volumes/<share>): the folder
+    # that holds this easiermode.yaml is the working folder; the raw data folder is looked for on the mounted shares.
+    work = str(pr.get('work') or '')
+    v['work'] = work if work and os.path.isdir(work) else os.path.dirname(os.path.abspath(path))
+    v['src'] = projects.here(str(pr.get('src') or ''))
     for key, val in (('apix', ac.get('apix')), ('dose', ac.get('dose_per_tilt')), ('tilt_axis', ac.get('tilt_axis')),
                      ('thickness', ac.get('thickness'))):
         if val not in (None, ''):
@@ -1494,7 +1497,13 @@ def main(work=None):
         var['work'].set(w)
         load_existing()
         pcont_check()
-        nb.select(tab_named('Project'))
+        from .copyview import copy_of
+        if copy_of(w):                          # a copy for viewing: look at it; commands run on the original
+            out.insert('end', 'This is a copy for viewing of %s: Run and Post work on the original only.\n'
+                       % copy_of(w))
+            nb.select(tab_named('Tomograms'))
+        else:
+            nb.select(tab_named('Project'))
 
     def new_project():
         if busy_say('a new project cannot be started'):

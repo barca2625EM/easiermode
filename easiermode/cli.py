@@ -215,6 +215,12 @@ def cmd_view(args):
     return view_main(args.folder)
 
 
+def cmd_copy_view(args):
+    from .copyview import run_copy_view
+    what = [w.strip() for w in args.what.split(',') if w.strip()] if args.what else None
+    return run_copy_view(args.work, args.to, what=what, apply=args.apply)
+
+
 def cmd_maps(args):
     from .viewer import maps_main
     return maps_main(args.folder)
@@ -541,6 +547,16 @@ def build_parser():
     s.add_argument('folder', nargs='?', default=None,
                    help='a working folder (opens Tomograms), or a raw folder with SerialEM maps or one .mrc (opens Maps)')
     s.set_defaults(func=cmd_view)
+
+    s = sub.add_parser('copy-view', help='copy what the viewer needs of a project (tomograms, denoised, segmentation, '
+                       'report; no movies, frames, stacks or maps) to another place, e.g. a laptop, for fast viewing '
+                       'there; dry-run unless --apply; copies only what is new when run again')
+    s.add_argument('--work', required=True, help='the working folder of the project (only read)')
+    s.add_argument('--to', required=True, help='where to put the copy: it goes into <to>/<project folder name>/')
+    s.add_argument('--what', help='only these, comma separated: reconstruction, denoised_<method>, segmentation '
+                                  '(default: all; the report is always copied)')
+    s.add_argument('--apply', action='store_true', help='really copy (default: only show the plan)')
+    s.set_defaults(func=cmd_copy_view)
 
     s = sub.add_parser('maps', help='only the SerialEM map window: grid and lamella montages stitched as SerialEM shows '
                                     'them, where each tilt series was taken, zoom, contrast, Save PNG (no IMOD needed); '

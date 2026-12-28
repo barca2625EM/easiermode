@@ -211,6 +211,9 @@ def machine(environ=None):
         except (OSError, subprocess.SubprocessError):
             pass
     note = ''
+    if sys.platform == 'darwin':
+        return site, 'no NVIDIA GPU', ('A Mac: only the viewer can be installed here (to look at maps and tomograms); '
+                                       'making tomograms needs Linux and an NVIDIA GPU.')
     if not gpu:
         note = ('No GPU on this machine: fine for installing (the GPU builds are installed anyway). The machines '
                 'that later RUN the tools need an NVIDIA GPU with driver 570 or newer.')
@@ -783,6 +786,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
         if all(s[k][0] == 'done' for k, _, _ in STEPS):
             status.set('Everything is installed and connected already. To update one tool: "Tools in use now" above.')
             return
+        if sys.platform == 'darwin':            # a Mac: the viewer is all that can be installed
+            return viewer_only()
         run['viewer'] = False
         run['auto'] = True
         if not start(False):                    # stopped before it began (e.g. no conda)
@@ -802,7 +807,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog):
     viewer_btn.pack(side='left', padx=(0, 12))
     bar = tk.Frame(c2, bg='white')                       # the other buttons on a second row
     bar.grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
-    chk_btn = ttk.Button(bar, text='Check (changes nothing)', command=lambda: (run.update(viewer=False),
+    chk_btn = ttk.Button(bar, text='Check (changes nothing)', command=lambda: (run.update(viewer=sys.platform == 'darwin'),
                                                                              start(False)))
     chk_btn.pack(side='left')                            # (status line below: row 4)
     inst_btn = ttk.Button(bar, text='Install', command=install)

@@ -17,7 +17,7 @@ OK = '#3BB273'        # done
 WAIT = '#C9D2E0'      # waiting
 BAD = '#D64545'       # errors
 
-FAMILIES = ('Noto Sans', 'Ubuntu', 'Cantarell', 'DejaVu Sans', 'Liberation Sans')
+FAMILIES = ('Noto Sans', 'Ubuntu', 'Cantarell', 'DejaVu Sans', 'Liberation Sans', 'Helvetica Neue')
 BASE = 11             # body font size (points)
 
 
@@ -31,7 +31,13 @@ def family(tkfont, root):
 
 def apply(root, tk, ttk):
     """Fonts, colours and ttk styles for root. Returns the font family."""
+    import sys
     import tkinter.font as tkfont
+    if sys.platform == 'darwin':     # Tk on a Mac counts 72 points per inch: fonts would be a quarter smaller
+        try:
+            root.tk.call('tk', 'scaling', 96 / 72.0)
+        except tk.TclError:
+            pass
     fam = family(tkfont, root)
     for name, size, weight in (('TkDefaultFont', BASE, 'normal'), ('TkTextFont', BASE, 'normal'),
                                ('TkMenuFont', BASE, 'normal'), ('TkHeadingFont', BASE, 'bold'),

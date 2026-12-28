@@ -190,6 +190,9 @@ def load(path):
     for key in ('src', 'work'):
         if not proj.get(key):
             raise ConfigError('project.%s is missing in %s' % (key, path))
+    if cfg.get('viewer_copy'):
+        raise ConfigError('%s is a copy for viewing (easiermode copy-view) of %s: run easiermode commands on the '
+                          'original working folder' % (path, (cfg['viewer_copy'] or {}).get('from_work', '?')))
     cfg['project'] = proj
     cfg.setdefault('acquisition', {})
     cfg.setdefault('link', {})

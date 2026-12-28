@@ -508,6 +508,15 @@ note on what each big folder is. It measures only when you click "Measure now" (
 files; links to the raw movies are not counted); on a network disk a big project (tens of thousands of files)
 takes a few minutes. The last result stays in the "Size (measured)" column with its date
 (`~/.easiermode/folder_sizes.json`); nothing in the project is changed.
+"Copy for viewing..." (or `easiermode copy-view --work <working folder> --to <folder> --apply`) copies what the
+viewer needs to a place you choose (your laptop's disk: much faster to look at than over the network): the
+tomograms, the denoised versions and segmentations you tick, the validation report and thumbnails; not the movies,
+frames, tilt stacks, half tomograms or models (about 0.5-1.3 GB per tomogram per version, against more than 10 GB
+per tilt series for the whole project). It shows the size and the free space first; copying again copies only what
+is new. The copy is marked in its `easiermode.yaml` (`viewer_copy:`): it opens in the Tomograms tab, and
+`run`/`post` refuse it (they work on the original). Keep/exclude ticked on a copy stays in the copy. The SerialEM
+maps are not copied: the Maps tab reads them from the raw data folder, also when that share is mounted under
+another path (e.g. `/Volumes/<share>` on a Mac).
 With a desktop, the Tomograms tab of `easiermode gui` shows the central slice of every tomogram (or of one
 denoised version, picked in "Show") with its validation numbers; "also:" under a picture names the other versions
 of that tomogram. Tomograms written while the tab is open (a denoising still running) appear when you open the
@@ -563,6 +572,20 @@ Only want to look, without the tools (another lab, a laptop)? "Viewer only" in t
 easiermode env (about 1 GB, 3 min). Then "Open the viewer" there, or `easiermode view <working folder or raw folder>`, opens the Maps and
 Tomograms tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the Tomograms tab
 writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder).
+
+**On a Mac** (Apple or Intel chip; the viewer only: making tomograms needs Linux and an NVIDIA GPU):
+1. Install Miniforge for macOS (https://github.com/conda-forge/miniforge, the `arm64` installer for an Apple chip,
+   `x86_64` for Intel), and `git` (macOS asks to install the command line tools the first time you type `git`).
+2. In Terminal: `git clone https://github.com/barca2625EM/easiermode.git ~/easiermode`, then
+   `bash ~/easiermode/scripts/setup_gui.sh` and press "Viewer only" (or
+   `bash ~/easiermode/scripts/easy_install.sh --apply`: on a Mac it installs the viewer only by itself). On a
+   Mac the env is made without the Linux font build of Tk and without `ncempy` (it only reads dm4 gain files).
+3. Connect the server where the data are: Finder, Go > Connect to Server (Cmd+K), `smb://<server>/<share>` (ask
+   your IT for the address; off site you may need the VPN). The share appears as `/Volumes/<share>`.
+4. `conda activate easiermode`, then `easiermode view /Volumes/<share>/<path to the working folder>`; or
+   "Add a project..." in the Projects tab. A project made on Linux keeps its Linux paths in `easiermode.yaml`;
+   the viewer looks for the same folders under `/Volumes/<share>` by itself. For speed, "Copy for viewing..."
+   puts the tomograms on the Mac's own disk.
 
 **4i. If a run stopped before the end** (time limit, node failure, Ctrl+C, closed terminal, an error).
 Every run writes one line per stage to `<work>/easiermode_progress.log` (START / DONE / STOP / FAIL), so where it
@@ -837,6 +860,7 @@ Two commands are all most people need:
 | `post` | on tomograms that exist: validate, denoise (`--method` iso, ddw, n2n, cryocare, icecream, cryocare_icecream, or several with commas, one after the other), segment; skips the tilt series marked "exclude" in `<work>/tomogram_choice.txt` (the gui's Tomograms tab) unless `--ts`/`--best` name tilt series |
 | `gui` | the window: Tools, Projects, Project, Post, Maps and Tomograms tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
 | `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps and Tomograms tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
+| `copy-view` | copy what the viewer needs of a project (tomograms, denoised, segmentation, report) to another place, e.g. a laptop: `--work <working folder> --to <folder>`, `--what` to pick versions; dry-run unless `--apply` |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 | `level` | turn finished tomograms so that a tilted lamella lies flat (angle from WarpTools' CTF plane) into `raw_leveled/` or `denoised_<method>_leveled/` (CPU) |

@@ -48,6 +48,10 @@ Press **"Install everything (automatic)"** (30-60 min), or **"Viewer only"** (1 
 maps and tomograms, e.g. on a laptop. Without a desktop:
 `bash <folder>/easiermode/scripts/easy_install.sh --apply`.
 
+On a Mac only the viewer can be installed (the same two lines; it picks "Viewer only" by itself). Connect the
+server first (Finder: Go > Connect to Server, `smb://<server>/<share>`); the viewer finds the data under
+`/Volumes/<share>`. `USER_GUIDE.md` 4 has the details.
+
 ## Use it
 
 ```bash
@@ -58,7 +62,7 @@ easiermode gui
 | Tab | |
 |---|---|
 | **Tools** | the tools in use; install or update them |
-| **Projects** | the projects you worked on; double-click one to continue it (all tabs use it) |
+| **Projects** | the projects you worked on; double-click one to continue it (all tabs use it); "Copy for viewing..." copies its tomograms to e.g. a laptop |
 | **Project** | raw data folder, new working folder, pixel size, dose, options; **Dry-run**, then **Run** |
 | **Post** | denoise, segment, destripe or level (turn a tilted lamella flat) finished tomograms |
 | **Maps** | SerialEM maps with the tilt series on them |

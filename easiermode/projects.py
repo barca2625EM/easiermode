@@ -84,8 +84,9 @@ def info(work):
     if not is_project(work):
         row['state'] = 'no easiermode.yaml'
         return row
-    proj = _yaml(work).get('project') or {}
-    row['name'] = str(proj.get('name') or row['name'])
+    y = _yaml(work)
+    proj = y.get('project') or {}
+    row['name'] = str(proj.get('name') or row['name']) + (' (copy)' if y.get('viewer_copy') else '')
     row['src'] = str(proj.get('src') or '')
     times = []
     try:
@@ -132,3 +133,41 @@ def find(folder):
         if not n.startswith('.') and os.path.isdir(p) and is_project(p):
             out.append(p)
     return out
+
+
+def mounted(volumes='/Volumes', gvfs=None):
+    """[(share name, its folder here)] of the network shares mounted on this computer: /Volumes/<name> (macOS) and
+    the GNOME (gvfs) mounts .../gvfs/smb-share:server=...,share=<name> (Linux desktops). One listing each."""
+    out = []
+    try:
+        out += [(n, os.path.join(volumes, n)) for n in sorted(os.listdir(volumes))]
+    except OSError:
+        pass
+    gvfs = gvfs or os.path.join('/run/user', str(os.getuid() if hasattr(os, 'getuid') else ''), 'gvfs')
+    try:
+        for n in sorted(os.listdir(gvfs)):
+            if 'share=' in n:
+                out.append((n.split('share=')[-1].split(',')[0], os.path.join(gvfs, n)))
+    except OSError:
+        pass
+    return out
+
+
+def here(path, shares=None):
+    """path as this computer sees it: as it is if it exists, else the same folder on a mounted share with the same
+    name (the HPC path /<...>/<share>/a/b or a gvfs path ...share=<share>/a/b -> /Volumes/<share>/a/b on a Mac).
+    Unchanged if none is found."""
+    if not path or os.path.exists(path):
+        return path
+    parts = [p.split('share=')[-1].split(',')[0] if 'share=' in p else p
+             for p in path.replace('\\', '/').split('/')]
+    shares = mounted() if shares is None else shares
+    for i, name in enumerate(parts):
+        if not name:
+            continue
+        for share, folder in shares:
+            if share.lower() == name.lower():
+                cand = os.path.join(folder, *parts[i + 1:])
+                if os.path.exists(cand):
+                    return cand
+    return path
