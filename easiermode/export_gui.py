@@ -4,8 +4,8 @@
 
 - Movies and pictures (export.py, the same as `easiermode export`): one MP4 / MOV / GIF / PNG / TIFF per tomogram
   of a version, optionally beside another version; the plan first (how many, about how many MB), then made in the
-  background with a progress line; Stop ends after the current one. Writes only into the folder you choose
-  (default <work>/export/); the tomograms are only read.
+  background with a progress line; Stop ends after the current one. Writes only into a sub-folder
+  <version>_<format> of the folder you choose (default <work>/export/); the tomograms are only read.
 - Copy for viewing (copyview.py): the window of the Projects tab, for the project shown here.
 """
 
@@ -80,6 +80,8 @@ def build(root, nb, tk, ttk, filedialog, messagebox, page, card, FAM, current):
         ttk.Label(nums, text=lab).pack(side='left', padx=(4, 14))
     ttk.Label(c1, text='Frames').grid(row=4, column=0, sticky='w')
     ttk.Label(c1, text='Save into').grid(row=5, column=0, sticky='w')
+    tk.Label(c1, text='(a sub-folder per version and format)', font=SMALL, fg=GRAY, bg=bg).grid(row=5, column=3,
+                                                                                            sticky='w', padx=(6, 0))
     ttk.Entry(c1, textvariable=v['to']).grid(row=5, column=1, sticky='we', pady=2)
 
     def pick():

@@ -524,8 +524,9 @@ than a GIF), **MOV** (the same movie for QuickTime), **GIF** (opens anywhere; bi
 picture: the middle) or **TIF** (the frames as a stack for Fiji / ImageJ). "Beside them" puts another version next
 to it (e.g. the reconstruction). Each frame is the mean of 5 slices: the middle 200 slices, every 4th, up and down
 again, 400 px high (all can be changed). It shows the plan first (how many files, about how many MB), leaves out the
-tilt series excluded in the Tomograms tab, keeps files that exist, and writes only into the folder you choose
-(default `<work>/export/`). Each tomogram is read whole once (about 1 GB; 5-30 s on a local disk), so run it where
+tilt series excluded in the Tomograms tab, keeps files that exist, and writes only into a sub-folder per version and
+format of the folder you choose (default `<work>/export/`, e.g. `export/denoised_cryocare_mp4/`; easy to hand on
+as a whole). Each tomogram is read whole once (about 1 GB; 5-30 s on a local disk), so run it where
 the data are; on the HPC that is a Slurm job (an interactive desktop counts), not the submit node. The movies use
 ffmpeg from `imageio-ffmpeg` in the easiermode env; an env made earlier gets it when you run
 `scripts/easy_install.sh --apply` again (or `pip install imageio-ffmpeg` in it).
@@ -874,7 +875,7 @@ Two commands are all most people need:
 | `gui` | the window: Tools, Projects, Project, Post, Maps, Tomograms and Export tabs (see the README and section 4); needs a desktop, e.g. an Open OnDemand interactive desktop on an HPC; `--work <folder>` opens a project |
 | `view` | only the viewers, no tools needed (install with `scripts/easy_install.sh --viewer-only`): the Maps, Tomograms and Export tabs of `gui`; `easiermode view <working folder>` opens Tomograms, `easiermode view <raw folder or .mrc>` opens Maps |
 | `copy-view` | copy what the viewer needs of a project (tomograms, denoised, segmentation, report) to another place, e.g. a laptop: `--work <working folder> --to <folder>`, `--what` to pick versions; dry-run unless `--apply` |
-| `export` | one movie (`--format mp4` default, `mov`), `gif`, picture (`png`, the middle) or TIFF stack (`tif`) per tomogram, to show them without a viewer: `--work <working folder>`, `--version`, `--compare <other version>` beside it, `--to <folder>` (default `<work>/export`), `--slices`, `--every`, `--height`, `--ms`; skips excluded tilt series (`--all` takes them) and files that exist (`--redo`); dry-run unless `--apply` |
+| `export` | one movie (`--format mp4` default, `mov`), `gif`, picture (`png`, the middle) or TIFF stack (`tif`) per tomogram, to show them without a viewer: `--work <working folder>`, `--version`, `--compare <other version>` beside it, `--to <folder>` (default `<work>/export`; the files go into a sub-folder `<version>[_vs_<other>]_<format>` there), `--slices`, `--every`, `--height`, `--ms`; skips excluded tilt series (`--all` takes them) and files that exist (`--redo`); dry-run unless `--apply` |
 | `maps` | only the map viewer: `easiermode maps <folder where SerialEM wrote the maps, or one .mrc>` |
 | `destripe` | remove horizontal bands (slow brightness changes along Y, the same in every Z) from denoised or raw tomograms into `<folder>_destriped/` (CPU) |
 | `level` | turn finished tomograms so that a tilted lamella lies flat (angle from WarpTools' CTF plane) into `raw_leveled/` or `denoised_<method>_leveled/` (CPU) |

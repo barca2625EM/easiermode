@@ -6,7 +6,8 @@ have no viewer (the Export tab of easiermode gui does the same).
   easiermode export --work <working folder> [--format mp4] [--version denoised_cryocare]
                     [--compare reconstruction] [--to <folder>] [--apply]
 
-One file per tilt series, <to>/<tilt series>_<version>[_vs_<other>].<format> (default <to>: <work>/export/):
+One file per tilt series, <to>/<version>[_vs_<other>]_<format>/<tilt series>_<version>[_vs_<other>].<format>
+(default <to>: <work>/export/; one sub-folder per version and format, easy to hand on as a whole):
   mp4   a short movie through Z (H.264): opens on a Mac (QuickTime, Keynote), Windows, PowerPoint, browsers,
         chats; about 3x smaller than a GIF. Needs ffmpeg (the easiermode env has it: imageio-ffmpeg).
   mov   the same movie in a QuickTime file.
@@ -72,7 +73,7 @@ def zs(nz, o, movie=True):
 
 def plan(work, fmt='mp4', version=None, compare=None, to=None, all_ts=False, redo=False, opts=None):
     """{'format', 'version', 'compare', 'to', 'jobs': [(ts, [paths], out)], 'skip_exist', 'skip_excluded',
-    'missing', 'mb', 'ffmpeg'}."""
+    'missing', 'mb', 'ffmpeg'}. to: the sub-folder <to or <work>/export>/<version>[_vs_<other>]_<format>."""
     o = dict(DEFAULTS, **(opts or {}))
     fmt = fmt.lower().lstrip('.')
     if fmt == 'tiff':
@@ -93,8 +94,9 @@ def plan(work, fmt='mp4', version=None, compare=None, to=None, all_ts=False, red
     if fmt in ('mp4', 'mov') and not exe:
         raise ValueError('a movie needs ffmpeg, which is not found (update the easiermode env: USER_GUIDE.md; '
                          'or choose gif)')
-    to = os.path.abspath(os.path.expanduser(to)) if to else os.path.join(work, 'export')
     tag = version + ('_vs_' + compare if compare else '')
+    base = os.path.abspath(os.path.expanduser(to)) if to else os.path.join(work, 'export')
+    to = os.path.join(base, '%s_%s' % (tag, fmt))            # one sub-folder per version and format
     ex = set() if all_ts else set(tv.excluded(work))
     out = {'format': fmt, 'version': version, 'compare': compare, 'to': to, 'jobs': [], 'skip_exist': [],
            'skip_excluded': [], 'missing': [], 'mb': 0.0, 'ffmpeg': exe, 'opts': o}

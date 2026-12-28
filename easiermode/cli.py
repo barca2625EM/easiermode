@@ -567,13 +567,14 @@ def build_parser():
     s.set_defaults(func=cmd_copy_view)
 
     s = sub.add_parser('export', help='a movie (mp4, mov), GIF, picture (png) or TIFF stack of every tomogram of a '
-                       'project, to show them without a viewer; into <work>/export/; dry-run unless --apply')
+                       'project, to show them without a viewer; into <work>/export/<version>_<format>/; dry-run unless --apply')
     s.add_argument('--work', required=True, help='the working folder of the project (only read, except export/)')
     s.add_argument('--format', default='mp4', help='mp4 (default), mov, gif, png (the middle) or tif (stack for Fiji)')
     s.add_argument('--version', help='which tomograms: reconstruction or denoised_<method> (default: the first '
                                      'denoised version, else the reconstruction)')
     s.add_argument('--compare', help='another version beside it, e.g. reconstruction')
-    s.add_argument('--to', help='folder for the files (default: <work>/export)')
+    s.add_argument('--to', help='folder for the files (default: <work>/export); they go into a sub-folder '
+                                '<version>[_vs_<other>]_<format> there')
     s.add_argument('--slices', type=int, help='how many slices around the middle (default 200)')
     s.add_argument('--every', type=int, help='every n-th slice (default 4)')
     s.add_argument('--height', type=int, help='picture height in px (default 400)')

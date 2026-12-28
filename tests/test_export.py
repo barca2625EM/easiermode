@@ -31,7 +31,7 @@ def test_plan(tmp_path):
     w = _project(tmp_path)
     p = export.plan(w, 'gif')
     assert p['version'] == 'denoised_cryocare' and [j[0] for j in p['jobs']] == ['TS_1']
-    assert p['skip_excluded'] == ['TS_2'] and p['to'] == os.path.join(w, 'export')
+    assert p['skip_excluded'] == ['TS_2'] and p['to'] == os.path.join(w, 'export', 'denoised_cryocare_gif')
     p = export.plan(w, 'png', 'reconstruction', compare='denoised_cryocare', all_ts=True)
     assert [j[0] for j in p['jobs']] == ['TS_1', 'TS_2'] and p['missing'] == ['TS_3']
     with pytest.raises(ValueError):
@@ -45,12 +45,14 @@ def test_gif_png_tif(tmp_path):
     assert not os.path.exists(os.path.join(w, 'export'))
     for fmt in ('gif', 'png', 'tif'):
         assert export.run_export(w, fmt, compare='reconstruction', apply=True) == 0
-    base = os.path.join(w, 'export', 'TS_1_denoised_cryocare_vs_reconstruction.')
-    g = Image.open(base + 'gif')
+    def f(fmt):
+        return os.path.join(w, 'export', 'denoised_cryocare_vs_reconstruction_' + fmt,
+                            'TS_1_denoised_cryocare_vs_reconstruction.' + fmt)
+    g = Image.open(f('gif'))
     assert g.n_frames > 5 and g.size[0] > g.size[1]                              # two panels side by side
-    assert Image.open(base + 'png').size == g.size
+    assert Image.open(f('png')).size == g.size
     import tifffile
-    assert tifffile.imread(base + 'tif').ndim == 3
+    assert tifffile.imread(f('tif')).ndim == 3
     assert export.plan(w, 'gif', compare='reconstruction')['skip_exist'] == ['TS_1']   # kept, not made again
 
 
@@ -58,7 +60,7 @@ def test_gif_png_tif(tmp_path):
 def test_mp4(tmp_path):
     w = _project(tmp_path)
     assert export.run_export(w, 'mp4', apply=True) == 0
-    out = os.path.join(w, 'export', 'TS_1_denoised_cryocare.mp4')
+    out = os.path.join(w, 'export', 'denoised_cryocare_mp4', 'TS_1_denoised_cryocare.mp4')
     assert os.path.getsize(out) > 1000 and not os.path.exists(out + '.part.mp4')
     with open(out, 'rb') as fh:
         assert b'ftyp' in fh.read(32)
