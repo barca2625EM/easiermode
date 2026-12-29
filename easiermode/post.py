@@ -496,17 +496,17 @@ def _plan_one(cfg, log, denoise=None, segment=None, after_recon=False, gpu_check
         log('    [segment   skip] (segment.enabled: false)')
     if need_gpu:
         if is_chain:
-            log('    cost: GPU %s; cryoCARE about 1 h training (if needed) + about 5 min per tomogram (both halves) + about 2-3 min per tomogram (cryoCARE alone, %s/; denoise.cryocare_full); '
-                '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, chain.cc_output(p), icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 5 min per tomogram per GPU (both halves) + about 2-3 min per tomogram per GPU (cryoCARE alone, %s/; denoise.cryocare_full); '
+                '%s; segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, gpus[0], chain.cc_output(p), icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
         elif is_ciso:
-            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram, then '
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram per GPU, then '
                 'iso about 3 min per tomogram; segment about 1-3 min per tomogram per feature (%d tomograms now)'
                 % (gpus, gpus[0], n_raw))
         elif is_cc and p['denoise']['method'] == 'icecream':
             log('    cost: GPU %s; %s; segment about 1-3 min per tomogram per feature (%d tomograms now)'
                 % (gpus, icecream.cost(len(gpus), p['denoise'].get('icecream_iterations')), n_raw))
         elif is_cc:
-            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram; '
+            log('    cost: GPU %s; cryoCARE about 1 h training (if needed, on GPU %s) + about 2-3 min per tomogram per GPU; '
                 'segment about 1-3 min per tomogram per feature (%d tomograms now)' % (gpus, gpus[0], n_raw))
         elif d['enabled']:
             log('    cost: GPU %s; about 3 min per tomogram for denoise (tta 4) and about 1-3 min per tomogram per '
@@ -597,7 +597,7 @@ def _run_one(cfg, p, log_path):
             cc = Runner(work, log_path, [p['cc_env']], conda_sh)
             cc.env = runner.env
             try:
-                code = tm.run(dp, cc, gpus or [0]) if tm is icecream else tm.run(dp, cc, (gpus or [0])[0])
+                code = tm.run(dp, cc, gpus or [0])
             finally:
                 cc.close()
             n = _count(work, d['output'], p['patterns'])

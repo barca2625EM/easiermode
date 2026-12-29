@@ -9,7 +9,8 @@ project first, then denoises with it:
                (spread over the list; from validation/pass_list.txt first, i.e. tilt series that passed every
                check of easiermode validate), into <work>/cryocare/train_data/
   2. train     cryoCARE_train.py: <work>/cryocare/model/cryocare.tar.gz (about 1 h on one GPU; once per project)
-  3. predict   cryoCARE_predict.py: every tomogram that is not denoised yet -> <work>/denoised_cryocare/
+  3. predict   cryoCARE_predict.py: every tomogram that is not denoised yet -> <work>/denoised_cryocare/, one
+               process per GPU, each on its share of the tomograms
 
 The model is used again by later runs (new tilt series: predict only). It is trained again only when it is
 missing, when a tomogram it was trained on was reconstructed again after the training, or when
@@ -161,9 +162,74 @@ def _tail(path, n=30):
         return []
 
 
+def parallel_command(cmds):
+    """One shell command that starts every (command, log) at the same time and waits for all; its exit code is
+    the last non-zero one. In braces, so the runner's 'activate env && cd work && ' prefix applies to all."""
+    if len(cmds) == 1:
+        return '%s > %s 2>&1' % cmds[0]
+    parts = ['( %s > %s 2>&1 ) & p%d=$!' % (c, l, i) for i, (c, l) in enumerate(cmds)]
+    waits = ' '.join('wait $p%d || rc=$?;' % i for i in range(len(cmds)))
+    return '{ %s; rc=0; %s exit $rc; }' % ('; '.join(parts), waits)
+
+
+def split(names, n):
+    """names dealt over n lists (round robin)."""
+    n = max(1, n)
+    return [names[i::n] for i in range(n) if names[i::n]]
+
+
+def predict_split(work, pairs, gpus, runner, key, out):
+    """cryoCARE_predict.py on pairs [(name, even file, odd file)], one process per GPU, each on its share (round
+    robin), each with its own config, log and temporary output folder (cryoCARE refuses one that exists). One GPU:
+    <work>/cryocare/<key>_config.json and <key>.log; more: <key>_gpu<N>_config.json and <key>_gpu<N>.log. The
+    tomograms are moved to out/<name>. Returns (exit code, names written, logs relative to work)."""
+    gpus = sorted(set(int(g) for g in gpus), key=[int(g) for g in gpus].index) or [0]     # each GPU once
+    cdir = os.path.join(work, DIR)
+    os.makedirs(cdir, exist_ok=True)
+    parts = split(pairs, len(gpus))
+    jobs = []
+    for g, part in zip(gpus, parts):
+        sfx = '' if len(parts) == 1 else '_gpu%d' % g
+        tmp = os.path.join(cdir, '%s_tmp%s' % (key, sfx))
+        if os.path.isdir(tmp):
+            shutil.rmtree(tmp)
+        conf = os.path.join(cdir, '%s%s_config.json' % (key, sfx))
+        with open(conf, 'w') as fh:
+            json.dump({'path': model_path(work), 'even': [e for _, e, _ in part], 'odd': [o for _, _, o in part],
+                       'n_tiles': N_TILES, 'output': tmp, 'overwrite': False, 'gpu_id': g}, fh, indent=1)
+        jobs.append(('%s --conf %s' % (SCRIPTS[2], conf), os.path.join(DIR, '%s%s.log' % (key, sfx)), tmp, part))
+    if len(jobs) > 1:
+        runner.say('    %d processes: %s' % (len(jobs), ', '.join(
+            'GPU %d: %d' % (g, len(part)) for g, part in zip(gpus, parts))))
+    code = runner.run(parallel_command([(c, l) for c, l, _, _ in jobs]))[0]
+    made = []
+    os.makedirs(out, exist_ok=True)
+    for _, _, tmp, part in jobs:
+        for name, even, _ in part:
+            f = os.path.join(tmp, os.path.basename(even))
+            if os.path.isfile(f):
+                os.replace(f, os.path.join(out, name))
+                made.append(name)
+        if os.path.isdir(tmp):
+            shutil.rmtree(tmp)
+    return code, made, [l for _, l, _, _ in jobs]
+
+
+def say_tails(runner, work, logs, n=30):
+    """The last lines of each log (relative to work) through runner.say."""
+    for lp in logs:
+        if len(logs) > 1:
+            runner.say('  %s:' % lp)
+        for l in _tail(os.path.join(work, lp), n if len(logs) == 1 else 10):
+            runner.say('    ' + l)
+
+
 def run(p, runner, gpu, predict=True):
-    """Train if needed, then denoise every tomogram not in the output folder yet (predict=False: train only, for
-    easiermode/chain.py). Returns an exit code."""
+    """Train if needed (on the first GPU), then denoise every tomogram not in the output folder yet, one process
+    per GPU (gpu: a number or a list; predict=False: train only, for easiermode/chain.py). Returns an exit code."""
+    gpus = [int(g) for g in gpu] if isinstance(gpu, (list, tuple)) else [int(gpu)]
+    gpus = gpus or [0]
+    gpu = gpus[0]
     work, raw_dir, d = p['work'], p['raw_dir'], p['denoise']
     names, missing = tomograms(work, raw_dir, p['patterns'])
     names = [n for n in names if n not in missing]
@@ -171,9 +237,10 @@ def run(p, runner, gpu, predict=True):
         runner.say('cryocare: %s has no odd/even half tomograms; skipped (recon.halfmaps: true, then step 8)' % n)
     state, trained_on = model_state(work, raw_dir)
     cdir = os.path.join(work, DIR)
-    tmp = os.path.join(cdir, 'predict_tmp')       # cryoCARE refuses an output folder that exists
-    if os.path.isdir(tmp):
-        shutil.rmtree(tmp)
+    tmp = os.path.join(cdir, 'predict_tmp')       # the folders predict() writes into; left over after a stop
+    for t in [tmp] + glob.glob(tmp + '_gpu*'):
+        if os.path.isdir(t):
+            shutil.rmtree(t)
     chosen = d.get('cryocare_train')
     if chosen:
         files, not_found = chosen_files(names, chosen)
@@ -229,19 +296,12 @@ def run(p, runner, gpu, predict=True):
     if not todo:
         runner.say('cryocare: all %d tomograms are already in %s/' % (len(names), d['output']))
         return 0
-    runner.say('cryocare: denoising %d tomograms -> %s/' % (len(todo), d['output']))
-    lp = os.path.join(DIR, 'predict.log')
-    code = runner.run('%s --conf %s > %s 2>&1' % (SCRIPTS[2], cp, lp))[0]
-    made = sorted(glob.glob(os.path.join(tmp, '*.mrc')))
-    os.makedirs(out, exist_ok=True)
-    for f in made:
-        os.replace(f, os.path.join(out, os.path.basename(f)))
-    if os.path.isdir(tmp):
-        shutil.rmtree(tmp)
+    runner.say('cryocare: denoising %d tomograms -> %s/ (GPU %s)' % (
+        len(todo), d['output'], ','.join(map(str, gpus[:len(todo)]))))
+    code, made, logs = predict_split(work, [(n,) + halves(work, raw_dir, n) for n in todo], gpus, runner, 'predict', out)
     if code or len(made) < len(todo):
         runner.say('ERROR: cryoCARE predict: exit %d, %d of %d tomograms written. Last lines of %s:' % (
-            code, len(made), len(todo), lp))
-        for l in _tail(os.path.join(work, lp)):
-            runner.say('    ' + l)
+            code, len(made), len(todo), ', '.join(logs)))
+        say_tails(runner, work, logs)
         return code or 1
     return 0

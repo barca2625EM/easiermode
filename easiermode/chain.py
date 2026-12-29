@@ -6,7 +6,8 @@
                cryocare; denoise.cryocare_train picks its tilt series), and the cryoCARE-only tomograms
                -> <work>/denoised_cryocare/ (as denoise.method cryocare; to compare and to fall back on them;
                denoise.cryocare_full: false skips them).
-  2. halves    cryoCARE denoises each half alone (even, then odd: cryoCARE_predict.py given the same half twice)
+  2. halves    cryoCARE denoises each half alone (even, then odd: cryoCARE_predict.py given the same half twice;
+               one process per GPU)
                -> <work>/cryocare_halves/even|odd/<tomogram file name>. Kept for later runs (2 x the size of the
                tomograms; delete the folder when the project is done). With denoise.destripe_first:
                cryocare_halves_destripe_first/ instead, made from the destriped halves.
@@ -31,9 +32,7 @@ about 2-3 min per tomogram) + iso (about 3 min per tomogram). Needs envs.cryocar
 
 import copy
 import glob
-import json
 import os
-import shutil
 
 from . import cryocare, icecream
 
@@ -42,7 +41,6 @@ ISO = 'cryocare_iso'                # cryoCARE, then easymode iso on denoised_cr
 MAKE_CC = (METHOD, ISO)             # methods that also write the cryoCARE-only tomograms (denoised_cryocare/)
 DIR = 'icecream_cc'                  # the IceCream model trained on cryoCARE halves (not icecream/'s model)
 HALVES = 'cryocare_halves'
-HALVES_DIR = os.path.join(cryocare.DIR, 'halves_tmp')
 
 
 def hroot(p):
@@ -107,39 +105,19 @@ def halves_todo(work, raw_dir, names, root=HALVES):
     return left
 
 
-def predict_config(work, raw_dir, names, half, gpu, out_dir):
-    """cryoCARE predict config that denoises one half (0 even, 1 odd) alone: the same file as even and odd."""
-    files = [cryocare.halves(work, raw_dir, n)[half] for n in names]
-    p = os.path.join(work, cryocare.DIR, 'predict_%s_config.json' % ('even', 'odd')[half])
-    with open(p, 'w') as fh:
-        json.dump({'path': cryocare.model_path(work), 'even': files, 'odd': files, 'n_tiles': cryocare.N_TILES,
-                   'output': out_dir, 'overwrite': False, 'gpu_id': int(gpu)}, fh, indent=1)
-    return p
-
-
-def make_halves(work, raw_dir, names, runner, gpu, root=HALVES):
-    """cryoCARE-denoise each half of names alone into <work>/<root>/ (cryocare_halves/). Returns an exit code."""
-    tmp = os.path.join(work, HALVES_DIR)
+def make_halves(work, raw_dir, names, runner, gpus, root=HALVES):
+    """cryoCARE-denoise each half of names alone (the same file given as even and odd) into <work>/<root>/
+    (cryocare_halves/), one process per GPU. Returns an exit code."""
+    gpus = [int(g) for g in gpus] if isinstance(gpus, (list, tuple)) else [int(gpus)]
     for half, sub in ((0, 'even'), (1, 'odd')):
-        if os.path.isdir(tmp):
-            shutil.rmtree(tmp)          # cryoCARE refuses an output folder that exists
-        conf = predict_config(work, raw_dir, names, half, gpu, tmp)
-        lp = os.path.join(cryocare.DIR, 'predict_%s.log' % sub)
-        runner.say('cryocare_icecream: cryoCARE on the %s halves of %d tomograms -> %s/%s/' % (
-            sub, len(names), root, sub))
-        code = runner.run('%s --conf %s > %s 2>&1' % (cryocare.SCRIPTS[2], conf, lp))[0]
-        made = sorted(glob.glob(os.path.join(tmp, '*.mrc')))
-        out = os.path.join(work, root, sub)
-        os.makedirs(out, exist_ok=True)
-        for f in made:
-            os.replace(f, os.path.join(out, os.path.basename(f)))
-        if os.path.isdir(tmp):
-            shutil.rmtree(tmp)
+        runner.say('cryocare_icecream: cryoCARE on the %s halves of %d tomograms -> %s/%s/ (GPU %s)' % (
+            sub, len(names), root, sub, ','.join(map(str, gpus[:len(names)]))))
+        pairs = [(n, cryocare.halves(work, raw_dir, n)[half], cryocare.halves(work, raw_dir, n)[half]) for n in names]
+        code, made, logs = cryocare.predict_split(work, pairs, gpus, runner, 'predict_%s' % sub, os.path.join(work, root, sub))
         if code or len(made) < len(names):
             runner.say('ERROR: cryoCARE on the %s halves: exit %d, %d of %d written. Last lines of %s:' % (
-                sub, code, len(made), len(names), lp))
-            for l in cryocare._tail(os.path.join(work, lp)):
-                runner.say('    ' + l)
+                sub, code, len(made), len(names), ', '.join(logs)))
+            cryocare.say_tails(runner, work, logs)
             return code or 1
     return 0
 
@@ -191,7 +169,7 @@ def run(p, cc_runner, ic_runner, gpus):
         cc_runner.say('ERROR: cryocare_icecream: no tomogram with odd/even halves')
         return 1
     pc = _cc_settings(p)                # cryoCARE: its own model and output, as denoise.method cryocare
-    code = cryocare.run(pc, cc_runner, gpus[0], predict=d.get('cryocare_full', True))
+    code = cryocare.run(pc, cc_runner, gpus, predict=d.get('cryocare_full', True))
     if code:
         return code
     out = os.path.join(work, d['output'])
@@ -201,7 +179,7 @@ def run(p, cc_runner, ic_runner, gpus):
         need += [n for n in icecream.train_set(names, cryocare.read_pass_list(work), chosen)[0] if n not in need]
     todo = halves_todo(work, raw_dir, need, hroot(p))
     if todo:
-        code = make_halves(work, raw_dir, todo, cc_runner, gpus[0], hroot(p))
+        code = make_halves(work, raw_dir, todo, cc_runner, gpus, hroot(p))
         if code:
             return code
     elif need:
@@ -250,7 +228,7 @@ def iso_run(p, cc_runner, em_runner, gpus, command):
         cc_runner.say('ERROR: cryocare_iso: no tomogram with odd/even halves')
         return 1
     pc = _cc_settings(p)
-    code = cryocare.run(pc, cc_runner, gpus[0], predict=True)
+    code = cryocare.run(pc, cc_runner, gpus, predict=True)
     if code:
         return code
     cc_dir, d = pc['denoise']['output'], p['denoise']      # the folder cryoCARE really wrote (new if it trained again)

@@ -178,3 +178,72 @@ def test_cryocare_train_setting_is_read_and_checked(tmp_path):
     assert any('chosen in denoise.cryocare_train' in x for x in lines)
     cfg['denoise']['cryocare_train'] = ['TS_7']
     assert any('TS_7' in x for x in post.plan(cfg, lines.append, gpu_check=False)[1])
+
+
+class _ShellRunner(_Runner):
+    """Runs the command in a real shell, with a fake cryoCARE_predict.py first on PATH."""
+
+    def __init__(self, work, bindir):
+        super().__init__(work)
+        self.bindir = bindir
+
+    def run(self, cmd, **k):
+        import subprocess
+        self.cmds.append(cmd)
+        env = dict(os.environ, PATH=self.bindir + os.pathsep + os.environ['PATH'])
+        r = subprocess.run(cmd, shell=True, cwd=self.work, env=env, executable='/bin/bash')
+        return r.returncode, ''
+
+
+def _fake_predict(tmp_path, fail_gpu=None):
+    import sys
+    b = tmp_path / 'bin'
+    b.mkdir()
+    s = b / 'cryoCARE_predict.py'
+    s.write_text('#!%s\nimport json, os, sys, time\nc = json.load(open(sys.argv[2]))\n'
+                 'print("gpu", c["gpu_id"], len(c["even"]))\n'
+                 'if c["gpu_id"] == %r: sys.exit(3)\n'
+                 'os.makedirs(c["output"])\ntime.sleep(0.3)\n'
+                 'for e in c["even"]: open(os.path.join(c["output"], os.path.basename(e)), "w").write(str(c["gpu_id"]))\n'
+                 % (sys.executable, fail_gpu))
+    s.chmod(0o755)
+    return str(b)
+
+
+def test_predict_runs_one_process_per_gpu_at_the_same_time(tmp_path):
+    names = ['TS_%d' % i for i in range(1, 6)]
+    _tomos(tmp_path, names)
+    w = str(tmp_path)
+    os.makedirs(os.path.dirname(cryocare.model_path(w)))
+    open(cryocare.model_path(w), 'w').close()
+    with open(os.path.join(w, 'cryocare', 'trained_on.json'), 'w') as fh:
+        json.dump({'tomograms': ['TS_1_10.00Apx.mrc']}, fh)
+    p = {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_cryocare', 'overwrite': False}}
+    r = _ShellRunner(w, _fake_predict(tmp_path))
+    t = time.time()
+    assert cryocare.run(p, r, [0, 1, 3]) == 0
+    assert time.time() - t < 0.8                               # the three processes ran at the same time
+    out = os.path.join(w, 'denoised_cryocare')
+    assert sorted(os.listdir(out)) == ['%s_10.00Apx.mrc' % n for n in names]
+    assert {open(os.path.join(out, f)).read() for f in os.listdir(out)} == {'0', '1', '3'}
+    for g, n in ((0, 2), (1, 2), (3, 1)):
+        c = json.load(open(os.path.join(w, 'cryocare', 'predict_gpu%d_config.json' % g)))
+        assert c['gpu_id'] == g and len(c['even']) == n
+        assert open(os.path.join(w, 'cryocare', 'predict_gpu%d.log' % g)).read().startswith('gpu %d' % g)
+    assert not [x for x in os.listdir(os.path.join(w, 'cryocare')) if 'tmp' in x]
+    assert any('GPU 0: 2, GPU 1: 2, GPU 3: 1' in x for x in r.said)
+
+
+def test_predict_on_one_gpu_failing_is_reported(tmp_path):
+    from easiermode import chain
+    names = ['TS_%d' % i for i in range(1, 5)]
+    _tomos(tmp_path, names)
+    w = str(tmp_path)
+    r = _ShellRunner(w, _fake_predict(tmp_path, fail_gpu=1))
+    files = ['%s_10.00Apx.mrc' % n for n in names]
+    assert chain.make_halves(w, RAW, files, r, [0, 1]) == 3
+    assert sorted(os.listdir(os.path.join(w, chain.HALVES, 'even'))) == [files[0], files[2]]   # GPU 0's share
+    said = '\n'.join(r.said)
+    assert 'exit 3, 2 of 4 written' in said and 'predict_even_gpu1.log' in said and 'gpu 1 2' in said
+    assert not os.path.isdir(os.path.join(w, chain.HALVES, 'odd'))                   # stopped after the even halves

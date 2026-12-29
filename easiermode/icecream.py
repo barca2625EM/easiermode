@@ -37,7 +37,7 @@ import shutil
 import time
 import xml.etree.ElementTree as ET
 
-from .cryocare import _tail, chosen_files, halves, read_pass_list, tomograms, train_set  # noqa: F401 (re-exported)
+from .cryocare import _tail, chosen_files, halves, parallel_command, read_pass_list, split, tomograms, train_set  # noqa: F401,E501 (re-exported)
 
 DIR = 'icecream'
 TRAIN_KEY = 'icecream_train'
@@ -225,22 +225,6 @@ def train_command(conf, gpus, log):
     has set NCCL_P2P_DISABLE already."""
     env = 'NCCL_P2P_DISABLE=1 ' if len(gpus) > 1 and 'NCCL_P2P_DISABLE' not in os.environ else ''
     return '%s%s train --config %s --device %s > %s 2>&1' % (env, EXE, conf, ','.join(map(str, gpus)), log)
-
-
-def parallel_command(cmds):
-    """One shell command that starts every (command, log) at the same time and waits for all; its exit code is
-    the last non-zero one. In braces, so the runner's 'activate env && cd work && ' prefix applies to all."""
-    if len(cmds) == 1:
-        return '%s > %s 2>&1' % cmds[0]
-    parts = ['( %s > %s 2>&1 ) & p%d=$!' % (c, l, i) for i, (c, l) in enumerate(cmds)]
-    waits = ' '.join('wait $p%d || rc=$?;' % i for i in range(len(cmds)))
-    return '{ %s; rc=0; %s exit $rc; }' % ('; '.join(parts), waits)
-
-
-def split(names, n):
-    """names dealt over n lists (round robin)."""
-    n = max(1, n)
-    return [names[i::n] for i in range(n) if names[i::n]]
 
 
 def _collect(tmp, names, out):
