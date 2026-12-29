@@ -525,7 +525,8 @@ def _size(p):
 def files_of(work, names):
     """[(relative path, bytes)] of the files made for these tilt series that may be moved away: the
     reconstruction (with its even/odd halves, ctf volume and PNG), every denoised_*/, segmented*/ and raw_leveled/
-    copy and the cryoCARE halves. Never raw data, warp_frameseries/, tilt-series processing or trained models."""
+    copy, the destriped copies of Destripe first (recon_destripe_first/ with its halves) and the cryoCARE halves
+    (cryocare_halves*/, also _destripe_first). Never raw data, warp_frameseries/, tilt-series processing or trained models."""
     # <ts>_<apix>Apx then . or _ (TS_1_ts_01 must not catch TS_1_ts_010)
     pat = re.compile(r'^(%s)_\d+\.\d+Apx[._]' % '|'.join(re.escape(n) for n in names)) if names else None
     out = []
@@ -536,7 +537,9 @@ def files_of(work, names):
         top = []
     dirs += [n for n in top if (n.startswith('denoised_') or n.startswith('segmented') or n == 'raw_leveled')
              and os.path.isdir(os.path.join(work, n))]
-    dirs += [os.path.join('cryocare_halves', s) for s in ('even', 'odd')]
+    for n in top:          # destriped copies (Destripe first) and cryoCARE halves, each with even/ and odd/
+        if n == 'recon_destripe_first' or n.startswith('cryocare_halves'):
+            dirs += [n] + [os.path.join(n, s) for s in ('even', 'odd')]
     for rel in dirs:
         d = os.path.join(work, rel)
         try:

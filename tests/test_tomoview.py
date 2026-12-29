@@ -240,3 +240,22 @@ def test_best_rated_first():
     items = [('TS_1', ''), ('TS_2', ''), ('TS_3', ''), ('TS_4', '')]
     key = tomo_gui.sort_key(tomo_gui.SORTS[4], {}, {}, {'TS_2': 'Bad', 'TS_3': 'Important', 'TS_4': 'Trash'})
     assert [t for t, _ in sorted(items, key=key)] == ['TS_3', 'TS_2', 'TS_4', 'TS_1']
+
+
+def test_destripe_first_copies_are_moved_too(tmp_path):
+    w = _project(tmp_path)
+    f = 'TS_1_ts_01_10.00Apx.mrc'
+    for rel in ('recon_destripe_first', 'recon_destripe_first/even', 'recon_destripe_first/odd',
+                'cryocare_halves_destripe_first/even', 'cryocare_halves_destripe_first/odd',
+                'denoised_cryocare_destripe_first'):
+        _tomo(os.path.join(w, rel, f), nz=4)
+    _tomo(os.path.join(w, 'recon_destripe_first', 'TS_1_ts_010_10.00Apx.mrc'), nz=4)
+    before = _files(w)
+    got = sorted(r for r, _ in tv.files_of(w, ['TS_1_ts_01']))
+    assert len(got) == 15, got                        # the 9 of before + these 6
+    assert os.path.join('recon_destripe_first', 'even', f) in got
+    assert os.path.join('cryocare_halves_destripe_first', 'odd', f) in got
+    assert not any('TS_1_ts_010' in r for r in got)
+    assert tv.move_away(w, tv.files_of(w, ['TS_1_ts_01'])) == 15
+    assert tv.put_back(w) == (15, [])
+    assert {x for x in _files(w) if not x[0].startswith('_excluded')} == before
