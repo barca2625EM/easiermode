@@ -579,7 +579,10 @@ but things thinner than the slab blur together (the GIF below uses the same numb
 stops it, Up / Down or the slider stop it);
 "Save GIF..." writes a looping GIF through Z (all versions side by side when comparing) to `<work>/gifs/`, e.g.
 for a talk. Untick "keep" for the bad ones: they
-are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. Need disk space? Its "Tidy up" card
+are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. The "rating" menu under each
+picture (Trash, Bad, Fine, Good, Important; also in the large view) is for you: saved at once in
+`<work>/tomogram_rating.txt`, nothing else uses it. "Show rated" under Show picks which ratings are shown (All:
+every one), and Sort "best rated first" puts Important first. Need disk space? Its "Tidy up" card
 MOVES the files of excluded tilt series, or a whole `denoised_*/` version you compared and do not need, to
 `<work>/_excluded/` (it shows what and how many GB first; "Put everything back" undoes it). Delete `_excluded/`
 by hand only when you are sure.
@@ -614,7 +617,7 @@ Only want to look, without the tools (another lab, a laptop)? "Viewer only" in t
 (`bash scripts/setup_gui.sh`), or `bash scripts/easy_install.sh --viewer-only --apply`, installs just the
 easiermode env (about 1 GB, 3 min). Then "Open the viewer" there, or `easiermode view <working folder or raw folder>`, opens the Maps,
 Tomograms and Export tabs alone, and `easiermode maps <folder or .mrc>` only the map viewer. They only read (the
-Tomograms tab writes its thumbnails, `tomogram_choice.txt` and GIFs into the working folder; Export writes into the
+Tomograms tab writes its thumbnails, `tomogram_choice.txt`, `tomogram_rating.txt` and GIFs into the working folder; Export writes into the
 folder you choose).
 
 **On a Mac** (Apple or Intel chip; the viewer only: making tomograms needs Linux and an NVIDIA GPU):

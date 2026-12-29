@@ -3,7 +3,8 @@
 """The Tomograms tab of easiermode gui (see tomoview.py for what it reads, writes and moves).
 
 A grid of central slices of one project's tomograms (reconstruction or a denoised_*/ version) with the validation
-numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a large view (XY with a
+numbers, a keep/exclude box per tilt series (saved at once in <work>/tomogram_choice.txt), a rating menu (Trash ..
+Important, in <work>/tomogram_rating.txt; "Show rated" picks which ratings are shown), a large view (XY with a
 Z slider, mouse-wheel zoom, XZ, open in 3dmod; "Compare with" shows a second version side by side at the same Z;
 "Save GIF..." writes a GIF through Z to <work>/gifs/; "Destripe this" writes this tomogram without its horizontal
 bands to <version>_destriped/), a line "also:" per tomogram naming its other versions, and a card to move excluded files or a whole denoised version to
@@ -27,7 +28,8 @@ PLAY_FRAMES = 33    # Play: about this many pictures from bottom to top (12 slic
 PLAY_MS = 120       # Play: time per picture (as the GIFs)
 DEPTHS = (1, 3, 5, 7, 11, 15, 21, 31, 51)   # Average: slices per XY picture
 MAX_DEPTH = 201
-SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first')
+SORTS = ('name', 'best CTF first', 'thinnest first', 'excluded first', 'best rated first')
+NO_RATING = '-'     # the rating menu's entry for no rating
 
 
 def recent_projects():
@@ -39,7 +41,7 @@ def add_recent(work):
     projects.add(work)
 
 
-def sort_key(how, metrics, choice):
+def sort_key(how, metrics, choice, rating=None):
     def num(row, key, default):
         try:
             return float(row.get(key) or default)
@@ -55,6 +57,9 @@ def sort_key(how, metrics, choice):
             return (num(row, 'thickness_A', 1e9), ts)
         if how == SORTS[3]:
             return (choice.get(ts) != 'exclude', ts)
+        if how == SORTS[4]:
+            r = (rating or {}).get(ts)
+            return (-(tv.RATINGS.index(r) + 1) if r in tv.RATINGS else 0, ts)
         return ts
     return key
 
@@ -64,7 +69,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     body = page('Tomograms')
     SMALL, BOLD = (FAM, 10), (FAM, 11, 'bold')
     GRAY, RED, GREEN = '#6B7A90', '#D64545', '#2E9E62'
-    st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
+    st = {'work': '', 'items': [], 'metrics': {}, 'choice': {}, 'rating': {}, 'cells': {}, 'imgs': {}, 'gen': 0, 'shown': '',
           'vers': {}, 'compare': [], 'segs': {}, 'overlay': set(), 'destriping': set()}
 
     # -- card: project and what to show --
@@ -99,6 +104,19 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     ttk.Button(row2, text='Exclude the flagged ones', command=lambda: exclude_flagged()).pack(side='left')
     ttk.Button(row2, text='Maps (SerialEM)...', command=lambda: open_maps()).pack(side='left', padx=(6, 0))
     ttk.Button(row2, text='Refresh', command=lambda: check_new(force=True)).pack(side='left', padx=(6, 0))
+    row3 = ttk.Frame(c0)                               # which evaluations to show
+    row3.grid(row=2, column=0, columnspan=4, sticky='we', pady=(6, 0))
+    ttk.Label(row3, text='Show rated').pack(side='left')
+    rvars = {}
+    for r in tv.RATINGS[::-1] + (tv.UNRATED,):
+        rvars[r] = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row3, text=r, variable=rvars[r], command=lambda: show()).pack(side='left', padx=(8, 0))
+
+    def show_all_ratings():
+        for v_ in rvars.values():
+            v_.set(True)
+        show()
+    ttk.Button(row3, text='All', command=show_all_ratings).pack(side='left', padx=(12, 0))
 
     def project_src():
         from .map_gui import project_src as ps
@@ -155,14 +173,16 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         root.after(50, lambda: large(ts))
         return True
     count = tk.StringVar(value='')
-    tk.Label(row2, textvariable=count, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
+    tk.Label(row3, textvariable=count, font=BOLD, fg='#4C7DF0', bg='white').pack(side='right')
     updated = tk.StringVar(value='')
-    tk.Label(row2, textvariable=updated, font=SMALL, fg=GREEN, bg='white').pack(side='right', padx=10)
+    tk.Label(row3, textvariable=updated, font=SMALL, fg=GREEN, bg='white').pack(side='right', padx=10)
     tk.Label(c0, text='Show: the reconstruction or a denoised version ("also:" under a picture = the other versions '
                       'of it). Double-click a picture for a large view; there "+ add a version to compare" puts more '
                       'versions beside it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
-                      'tomogram_choice.txt). Nothing is deleted here.',
-             font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=2, column=0, columnspan=4, sticky='w',
+                      'tomogram_choice.txt). Nothing is deleted here.\nRating under each picture (Trash, Bad, Fine, '
+                      'Good, Important): for you, saved at once in <working folder>/tomogram_rating.txt; "Show rated" '
+                      'picks which ones are shown.',
+             font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=3, column=0, columnspan=4, sticky='w',
                                                                   pady=(4, 0))
 
     # -- card: the grid (scrolls) --
@@ -237,6 +257,7 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         st['metrics'] = tv.metrics(w)
         st['segs'] = tv.segmentations(w)
         st['choice'] = tv.read_choice(w)
+        st['rating'] = tv.read_rating(w)
         vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
         if vvar.get() not in vbox['values']:
             vvar.set('')
@@ -288,18 +309,19 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             root.update_idletasks()
         old = {lab: set(d) for lab, d in st['vers'].items()}
         old_state = st.get('fstate') or {}
-        old_other = (st.get('metrics'), st.get('choice'), st.get('segs'))
+        old_other = (st.get('metrics'), st.get('choice'), st.get('segs'), st.get('rating'))
         refresh_lists(w)
         if force:
             st['metrics'] = tv.metrics(w)
             st['choice'] = tv.read_choice(w)
+            st['rating'] = tv.read_rating(w)
         new = {lab: set(d) for lab, d in st['vers'].items()}
         added = sum(len(new[k] - old.get(k, set())) for k in new)
         gone = sum(len(old[k] - new.get(k, set())) for k in old)
         changed = 0
         ns = st['fstate']                                  # read again by refresh_lists
         changed = sum(1 for k in ns for t in ns[k] if t in old_state.get(k, {}) and ns[k][t] != old_state[k][t])
-        other = force and (st.get('metrics'), st.get('choice'), st.get('segs')) != old_other
+        other = force and (st.get('metrics'), st.get('choice'), st.get('segs'), st.get('rating')) != old_other
         if new == old and not changed and not other:
             updated.set('checked %s: nothing new' % time.strftime('%H:%M'))
             return
@@ -339,8 +361,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             return
         st['gen'] += 1
         gen = st['gen']
-        items = sorted(tv.tomograms(w, rel), key=sort_key(ovar.get(), st['metrics'], st['choice']))
-        st['items'], st['rel'] = items, rel
+        allitems = tv.tomograms(w, rel)
+        want = {r for r, v_ in rvars.items() if v_.get()}
+        items = sorted([it for it in allitems if tv.rated_as(st['rating'], it[0]) in want],
+                       key=sort_key(ovar.get(), st['metrics'], st['choice'], st['rating']))
+        st['items'], st['rel'], st['n_all'] = items, rel, len(allitems)
         for c in list(st['cells'].values()):
             c['frame'].destroy()
         st['cells'], st['imgs'] = {}, {}
@@ -358,17 +383,27 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             if others:
                 tk.Label(f, text='also: ' + ' · '.join(others), font=SMALL, fg='#4C7DF0', bg='white',
                          wraplength=CELL, justify='left').pack(anchor='w', padx=4)
+            line_ = tk.Frame(f, bg='white')
+            line_.pack(anchor='w', padx=4, fill='x')
             keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
-            ttk.Checkbutton(f, text='keep', variable=keep, command=lambda ts=ts: toggled(ts)).pack(anchor='w',
-                                                                                                  padx=4)
+            ttk.Checkbutton(line_, text='keep', variable=keep, command=lambda ts=ts: toggled(ts)).pack(side='left')
+            rate = tk.StringVar(value=st['rating'].get(ts) or NO_RATING)
+            rbox = ttk.Combobox(line_, textvariable=rate, values=(NO_RATING,) + tv.RATINGS, state='readonly',
+                                width=10)
+            rbox.pack(side='right')
+            rbox.bind('<<ComboboxSelected>>', lambda e, ts=ts, rate=rate: set_rating(ts, rate.get()))
+            tk.Label(line_, text='rating', font=SMALL, fg=GRAY, bg='white').pack(side='right', padx=(0, 4))
             for wdg in (f, pic):
                 wdg.bind('<Button-4>', wheel)
                 wdg.bind('<Button-5>', wheel)
-            st['cells'][ts] = {'frame': f, 'pic': pic, 'keep': keep}
+            st['cells'][ts] = {'frame': f, 'pic': pic, 'keep': keep, 'rate': rate}
             paint(ts)
         st['ncol'] = 0
         place()
         counts()
+        if allitems and not items:
+            msg.set('None of the %d tomograms has a rating ticked under "Show rated" (All: show every one).'
+                    % len(allitems))
         if keep_scroll is None:
             canvas.yview_moveto(0)
         else:
@@ -417,7 +452,23 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
     def counts():
         names = [ts for ts, _ in st['items']]
         n_ex = sum(1 for ts in names if st['choice'].get(ts) == 'exclude')
-        count.set('%d tomograms: %d keep, %d excluded' % (len(names), len(names) - n_ex, n_ex))
+        shown = '' if len(names) == st.get('n_all', len(names)) else ' (of %d)' % st['n_all']
+        count.set('%d tomograms%s: %d keep, %d excluded' % (len(names), shown, len(names) - n_ex, n_ex))
+
+    def set_rating(ts, r):
+        """Save the rating of ts at once (NO_RATING: none). The card stays until the next Show, also when
+        "Show rated" would hide it now."""
+        if r in tv.RATINGS:
+            st['rating'][ts] = r
+        else:
+            st['rating'].pop(ts, None)
+        if ts in st['cells']:
+            st['cells'][ts]['rate'].set(r if r in tv.RATINGS else NO_RATING)
+        try:
+            tv.write_rating(st['work'], st['rating'])
+            msg.set('%s: %s (saved in %s)' % (ts, r if r in tv.RATINGS else 'no rating', tv.RATING))
+        except OSError as e:
+            messagebox.showerror('Not saved', 'Cannot write %s: %s' % (os.path.join(st['work'], tv.RATING), e))
 
     def save():
         try:
@@ -497,6 +548,11 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         keep = tk.BooleanVar(value=st['choice'].get(ts) != 'exclude')
         ttk.Checkbutton(hdr, text='keep', variable=keep, command=lambda: set_keep(ts, keep.get())).pack(
             side='right')
+        lrate = tk.StringVar(value=st['rating'].get(ts) or NO_RATING)
+        lrbox = ttk.Combobox(hdr, textvariable=lrate, values=(NO_RATING,) + tv.RATINGS, state='readonly', width=10)
+        lrbox.pack(side='right', padx=(0, 12))
+        lrbox.bind('<<ComboboxSelected>>', lambda e: set_rating(ts, lrate.get()))
+        tk.Label(hdr, text='rating', font=SMALL, fg=GRAY, bg='white').pack(side='right', padx=(0, 4))
 
         def reopen():
             z = zvar.get()

@@ -8,6 +8,8 @@
               tomogram is newer
   choice      <work>/tomogram_choice.txt: one tilt series per line, "keep" or "exclude". easiermode post skips
               the excluded ones (unless --ts or --best names tilt series)
+  rating      <work>/tomogram_rating.txt: one tilt series per line and its evaluation (RATINGS: Trash, Bad, Fine,
+              Good, Important), for you: which tomograms to look at, show or use; nothing else reads it
   move away   files of excluded tilt series, or a whole denoised_*/ folder, are MOVED (not deleted) to
               <work>/_excluded/ with the same relative path; "put back" moves them back. Raw data,
               warp_frameseries/, motion/CTF results and trained models are never touched. Delete _excluded/ by
@@ -22,6 +24,9 @@ import time
 
 RECON = os.path.join('warp_tiltseries', 'reconstruction')
 CHOICE = 'tomogram_choice.txt'
+RATING = 'tomogram_rating.txt'
+RATINGS = ('Trash', 'Bad', 'Fine', 'Good', 'Important')     # worst to best
+UNRATED = 'not rated'
 THUMBS = 'thumbnails'
 EXCLUDED = '_excluded'
 NAME_RE = re.compile(r'^(?P<ts>.+?)_\d+\.\d+Apx\.mrc$')
@@ -184,6 +189,39 @@ def write_choice(work, choice):
 
 def excluded(work):
     return sorted(k for k, v in read_choice(work).items() if v == 'exclude')
+
+
+def read_rating(work):
+    """{tilt series: one of RATINGS} from <work>/tomogram_rating.txt ({} if none)."""
+    got = {}
+    try:
+        lines = open(os.path.join(work, RATING)).read().splitlines()
+    except OSError:
+        return got
+    low = {r.lower(): r for r in RATINGS}
+    for l in lines:
+        w = l.split('#', 1)[0].split()
+        if len(w) >= 2 and w[1].lower() in low:
+            got[w[0]] = low[w[1].lower()]
+    return got
+
+
+def write_rating(work, rating):
+    """Write <work>/tomogram_rating.txt (tilt series without a rating are left out)."""
+    p = os.path.join(work, RATING)
+    lines = ['# easiermode: evaluation per tilt series (%s; the Tomograms tab of easiermode gui writes this).'
+             % ', '.join(RATINGS), '# Written %s.' % time.strftime('%Y-%m-%d %H:%M')]
+    lines += ['%s %s' % (k, v) for k, v in sorted(rating.items()) if v in RATINGS]
+    tmp = p + '.tmp'
+    with open(tmp, 'w') as fh:
+        fh.write('\n'.join(lines) + '\n')
+    os.replace(tmp, p)
+    return p
+
+
+def rated_as(rating, ts):
+    """The rating of ts, or UNRATED."""
+    return rating.get(ts) or UNRATED
 
 
 # ---------------- pictures ----------------

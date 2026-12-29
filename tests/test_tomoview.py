@@ -220,3 +220,23 @@ def test_seg_xz_is_z_up():
     vol[3, 3, :] = 255                                   # top slice, middle row
     im = np.asarray(tv.seg_xz(vol, (10, 8)))
     assert im.shape == (8, 10) and im[0].max() > 100 and im[-1].max() == 0
+
+
+def test_rating_is_saved_and_read(tmp_path):
+    w = str(tmp_path)
+    assert tv.read_rating(w) == {}
+    tv.write_rating(w, {'TS_1': 'Good', 'TS_2': 'Trash', 'TS_3': '-'})
+    assert tv.read_rating(w) == {'TS_1': 'Good', 'TS_2': 'Trash'}
+    with open(os.path.join(w, tv.RATING), 'a') as fh:
+        fh.write('TS_4 important   # by hand, any case\nTS_5 great\n')
+    r = tv.read_rating(w)
+    assert r['TS_4'] == 'Important' and 'TS_5' not in r
+    assert tv.rated_as(r, 'TS_9') == tv.UNRATED and tv.rated_as(r, 'TS_1') == 'Good'
+    assert tv.read_choice(w) == {}                         # keep / exclude are not touched
+
+
+def test_best_rated_first():
+    from easiermode import tomo_gui
+    items = [('TS_1', ''), ('TS_2', ''), ('TS_3', ''), ('TS_4', '')]
+    key = tomo_gui.sort_key(tomo_gui.SORTS[4], {}, {}, {'TS_2': 'Bad', 'TS_3': 'Important', 'TS_4': 'Trash'})
+    assert [t for t, _ in sorted(items, key=key)] == ['TS_3', 'TS_2', 'TS_4', 'TS_1']
