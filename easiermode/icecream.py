@@ -8,7 +8,10 @@ from Warp's odd/even half tomograms and the tilt angles Warp used.
                TRAIN_MAX tilt series picked like cryoCARE's (validation/pass_list.txt first, spread over the list)
                or the ones in denoise.icecream_train. All GPUs at once (IceCream's own DDP); the iterations are
                divided by the number of GPUs, as the IceCream authors recommend (20000 on 1 GPU = 10000 on 2).
-  3. predict   icecream predict, one process per GPU, each on its share of the tomograms not denoised yet
+  3. predict   icecream predict, one process per GPU, each on its share of the tomograms not denoised yet, in
+               groups of GROUP tomograms (IceCream keeps every input and result of one call in memory and writes
+               the results only at its end: with groups the memory stays small and each group's tomograms are in
+               the output folder as soon as the group is done, so a stopped job keeps them)
                -> <work>/denoised_icecream/<same file name as the tomogram>. Run through <work>/icecream/
                predict_smooth.py (SMOOTH_SCRIPT), with cubes of CROP voxels (denoise.icecream_crop; IceCream's own
                is 72). IceCream predicts 72-voxel cubes every 36 voxels and keeps only
@@ -45,6 +48,7 @@ ITERATIONS = 20000            # on one GPU; divided by the number of GPUs (denoi
 CROP = 144                    # predict cube size (denoise.icecream_crop); IceCream's own is 72
 BATCH = 8                     # per GPU
 SAVE_EVERY = 5000
+GROUP = 5                     # tomograms per icecream predict call (memory: about 4 GB each, inputs + result)
 EXE = 'icecream'
 SMOOTH_NAME = 'predict_smooth.py'
 SMOOTH_SCRIPT = '''# Written by easiermode (icecream.py). Runs "icecream predict" with a smooth blending window.
@@ -218,6 +222,22 @@ def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir, d=DIR, hroo
         ev, od, an))
 
 
+def gpu_command(work, raw_dir, names, angle_paths, gpu, tmp, out, d=DIR, hroot=None, crop=None, group=None):
+    """The icecream predict calls for one GPU, one after the other, group tomograms each; after each call its
+    tomograms are moved from tmp to out/<name>. A failed call does not stop the next ones; the exit code is the
+    last non-zero one. In a subshell, for parallel_command."""
+    q = lambda s: "'%s'" % s.replace("'", "'\\''")
+    group = max(1, int(group or GROUP))
+    steps = []
+    for i in range(0, len(names), group):
+        part = names[i:i + group]
+        mv = ' '.join('for f in %s*_icecream.mrc; do [ -e "$f" ] && mv -f "$f" %s; break; done;' % (
+            q(os.path.join(tmp, n[:-4] if n.lower().endswith('.mrc') else n)), q(os.path.join(out, n))) for n in part)
+        steps.append('{ %s || rc=$?; %s }' % (
+            predict_command(work, raw_dir, part, angle_paths, gpu, tmp, d, hroot, crop), mv))
+    return '( rc=0; %s; exit $rc )' % '; '.join(steps)
+
+
 def train_command(conf, gpus, log):
     """icecream train on all GPUs. With more than one GPU, NCCL may not copy directly between GPUs: on some nodes
     (seen on 2 x L40S) the first exchange then hangs for 10 min and training stops (SIGABRT). NCCL_P2P_DISABLE=1
@@ -323,16 +343,20 @@ def run(p, runner, gpus, dname=DIR, hroot=None):
         runner.say('icecream: all %d tomograms are in %s/' % (len(names), d['output']))
         return 0
     parts = split(todo, len(gpus))
-    runner.say('icecream: denoising %d tomograms -> %s/ (%d process(es): %s)' % (
+    runner.say('icecream: denoising %d tomograms -> %s/ (%d process(es): %s; %d tomograms per IceCream call, '
+               'each group written when it is done)' % (
         len(todo), d['output'], len(parts),
-        ', '.join('GPU %d: %d' % (g, len(x)) for g, x in zip(gpus, parts))))
+        ', '.join('GPU %d: %d' % (g, len(x)) for g, x in zip(gpus, parts)), GROUP))
     os.makedirs(tmp, exist_ok=True)
+    os.makedirs(out, exist_ok=True)
     write_smooth_script(work, dname)
+    t0 = time.time() - 2
     code = runner.run(parallel_command(
-        [(predict_command(work, raw_dir, x, angle_paths, g, tmp, dname, hroot, d.get('icecream_crop')),
+        [(gpu_command(work, raw_dir, x, angle_paths, g, tmp, out, dname, hroot, d.get('icecream_crop')),
           os.path.join(dname, 'predict_gpu%d.log' % g))
          for g, x in zip(gpus, parts)]))[0]
-    made = _collect(tmp, todo, out)
+    _collect(tmp, todo, out)                        # anything the shell did not move
+    made = [n for n in todo if os.path.isfile(os.path.join(out, n)) and os.path.getmtime(os.path.join(out, n)) >= t0]
     if os.path.isdir(tmp):
         shutil.rmtree(tmp)
     if code or len(made) < len(todo):

@@ -179,7 +179,8 @@ Denoise (on the finished tomograms; about 3 min per tomogram with tta 4; easymod
   sharpest membranes and the best XZ view of all methods here. But it also smooths away part of the real fine
   detail (cytoplasm), so use it for viewing and figures and cryoCARE for anything quantitative (test on thick
   brain lamellae, 2026-12). Slow: training 20000 iterations about 4.6 h on one GPU (it uses every GPU; 2 GPUs
-  about half), then about 11-14 min per tomogram per GPU. Needs the IceCream env (scripts/install_icecream.sh).
+  about half), then about 11-14 min per tomogram per GPU, 5 tomograms per call: each group of 5 is in the output
+  folder when it is done (a stopped job keeps them). Needs the IceCream env (scripts/install_icecream.sh).
   Two options, also for cryocare_icecream (Post tab, Advanced card of the Project tab, `easiermode post
   --icecream-iterations N --icecream-crop 72`, or `denoise.icecream_iterations` / `denoise.icecream_crop` in
   easiermode.yaml): the training iterations (default 20000; on a brain lamella models after 5000-20000 looked

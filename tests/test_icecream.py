@@ -176,3 +176,59 @@ def test_predict_cube_size_option(tmp_path):
     assert '--crop-size' not in small                                      # IceCream's own
     big = icecream.predict_command(str(tmp_path), RAW, ['TS_1'], a, 1, '/out')
     assert ' --device 1 --crop-size 144 --batch-size 1 --tomo0 ' in big     # the default
+
+
+def test_predict_in_groups_writes_each_group_when_done(tmp_path):
+    """A real shell with a fake python on PATH: each icecream predict call writes its results at its end."""
+    import subprocess
+    import sys
+    names = ['TS_%d' % i for i in range(1, 8)]
+    _tomos(tmp_path, names)
+    w = str(tmp_path)
+    b = tmp_path / 'bin'
+    b.mkdir()
+    (b / 'python').write_text(
+        '#!%s\nimport os, sys\na = sys.argv[1:]\n'
+        'out = a[a.index("--save-dir-reconstructions") + 1]\n'
+        't0 = [a[i + 1] for i, x in enumerate(a) if x == "--tomo0"]\n'
+        'open(os.path.join(os.path.dirname(os.path.dirname(out)), "calls.txt"), "a").write("%%d\\n" %% len(t0))\n'
+        'if any("TS_6_" in t for t in t0): sys.exit(5)\n'
+        'os.makedirs(out, exist_ok=True)\n'
+        'for t in t0:\n'
+        '    s = os.path.basename(t)[:-4]\n'
+        '    open(os.path.join(out, s + "_" + s + "_icecream.mrc"), "w").write("x")\n' % sys.executable)
+    (b / 'python').chmod(0o755)
+
+    class Shell:
+        def __init__(self):
+            self.said = []
+
+        def say(self, m=''):
+            self.said.append(m)
+
+        def run(self, cmd, **k):
+            env = dict(os.environ, PATH=str(b) + os.pathsep + os.environ['PATH'])
+            return subprocess.run(cmd, shell=True, cwd=w, env=env, executable='/bin/bash').returncode, ''
+
+    md = icecream.model_dir(w, icecream.DIR)                    # a trained model: predict only
+    os.makedirs(os.path.join(md, 'model'))
+    open(os.path.join(md, 'model', 'model_iteration_10.pt'), 'w').close()
+    open(os.path.join(md, 'config.json'), 'w').close()
+    with open(icecream.model_path(w, icecream.DIR), 'w') as fh:
+        json.dump({'tomograms': ['TS_1_10.00Apx.mrc'], 'iterations': 10, 'gpus': [0]}, fh)
+    p = {'work': w, 'raw_dir': RAW, 'patterns': ['*_10.00Apx.mrc'],
+         'denoise': {'output': 'denoised_icecream', 'overwrite': False}}
+    old = icecream.GROUP
+    icecream.GROUP = 2
+    try:
+        r = Shell()
+        code = icecream.run(p, r, [0, 1])
+        assert code == 5, r.said
+    finally:
+        icecream.GROUP = old
+    # GPU 0: TS_1,3,5,7 in 2 calls; GPU 1: TS_2,4,6 in 2 calls, the second (TS_6) fails; the others are written
+    assert sorted(open(os.path.join(w, 'calls.txt')).read().split()) == ['1', '2', '2', '2']
+    assert sorted(os.listdir(os.path.join(w, 'denoised_icecream'))) == [
+        '%s_10.00Apx.mrc' % n for n in names if n != 'TS_6']
+    assert any('exit 5, 6 of 7 tomograms written' in x for x in r.said)
+    assert not os.path.isdir(os.path.join(w, icecream.DIR, 'predict_tmp'))
