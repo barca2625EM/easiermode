@@ -580,8 +580,9 @@ stops it, Up / Down or the slider stop it);
 "Save GIF..." writes a looping GIF through Z (all versions side by side when comparing) to `<work>/gifs/`, e.g.
 for a talk. Untick "keep" for the bad ones: they
 are written to `<work>/tomogram_choice.txt` and `easiermode post` skips them. The "rating" menu under each
-picture (Trash, Bad, Fine, Good, Important; also in the large view) is for you: saved at once in
-`<work>/tomogram_rating.txt`, nothing else uses it. "Show rated" under Show picks which ratings are shown (All:
+picture (Trash, Bad, Fine, Good, Important; also in the large view) is saved at once in
+`<work>/tomogram_rating.txt`; Trash also unticks "keep" (excluded), and changing a Trash to another rating ticks
+it again. "Show rated" under Show picks which ratings are shown (All:
 every one), and Sort "best rated first" puts Important first. Need disk space? Its "Tidy up" card
 MOVES the files of excluded tilt series, or a whole `denoised_*/` version you compared and do not need, to
 `<work>/_excluded/` (it shows what and how many GB first; "Put everything back" undoes it). Delete `_excluded/`

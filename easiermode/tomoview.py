@@ -9,7 +9,8 @@
   choice      <work>/tomogram_choice.txt: one tilt series per line, "keep" or "exclude". easiermode post skips
               the excluded ones (unless --ts or --best names tilt series)
   rating      <work>/tomogram_rating.txt: one tilt series per line and its evaluation (RATINGS: Trash, Bad, Fine,
-              Good, Important), for you: which tomograms to look at, show or use; nothing else reads it
+              Good, Important): which tomograms to look at, show or use. The Tomograms tab also excludes the
+              ones rated Trash (in tomogram_choice.txt); nothing else reads this file
   move away   files of excluded tilt series, or a whole denoised_*/ folder, are MOVED (not deleted) to
               <work>/_excluded/ with the same relative path; "put back" moves them back. Raw data,
               warp_frameseries/, motion/CTF results and trained models are never touched. Delete _excluded/ by
@@ -27,6 +28,7 @@ CHOICE = 'tomogram_choice.txt'
 RATING = 'tomogram_rating.txt'
 RATINGS = ('Trash', 'Bad', 'Fine', 'Good', 'Important')     # worst to best
 UNRATED = 'not rated'
+TRASH = RATINGS[0]           # the Tomograms tab also excludes a tomogram rated Trash
 THUMBS = 'thumbnails'
 EXCLUDED = '_excluded'
 NAME_RE = re.compile(r'^(?P<ts>.+?)_\d+\.\d+Apx\.mrc$')

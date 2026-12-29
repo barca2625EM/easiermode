@@ -180,8 +180,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
                       'of it). Double-click a picture for a large view; there "+ add a version to compare" puts more '
                       'versions beside it.\nUnticked = excluded: easiermode post skips it (saved at once in <working folder>/'
                       'tomogram_choice.txt). Nothing is deleted here.\nRating under each picture (Trash, Bad, Fine, '
-                      'Good, Important): for you, saved at once in <working folder>/tomogram_rating.txt; "Show rated" '
-                      'picks which ones are shown.',
+                      'Good, Important): saved at once in <working folder>/tomogram_rating.txt; Trash also unticks keep '
+                      '(excluded). "Show rated" picks which ones are shown.',
              font=SMALL, fg=GRAY, bg='white', justify='left').grid(row=3, column=0, columnspan=4, sticky='w',
                                                                   pady=(4, 0))
 
@@ -258,11 +258,21 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         st['segs'] = tv.segmentations(w)
         st['choice'] = tv.read_choice(w)
         st['rating'] = tv.read_rating(w)
+        trash = sorted(t for t, r in st['rating'].items() if r == tv.TRASH and st['choice'].get(t) != 'exclude')
+        if trash:                                       # rated Trash before Trash excluded, or by hand
+            for t in trash:
+                st['choice'][t] = 'exclude'
+            try:
+                tv.write_choice(w, st['choice'])
+            except OSError as e:
+                messagebox.showerror('Not saved', 'Cannot write %s: %s' % (os.path.join(w, tv.CHOICE), e))
         vbox['values'] = [s for s, _ in srcs if s.startswith('denoised_')]
         if vvar.get() not in vbox['values']:
             vvar.set('')
         show()
         tidy_text()
+        if trash:
+            msg.set('Rated Trash, so now excluded: %s' % ', '.join(trash[:10]) + (' ...' if len(trash) > 10 else ''))
 
     def signature(w):
         """Modification times of the work folder and its version folders: they change when a tomogram or a new
@@ -456,8 +466,10 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         count.set('%d tomograms%s: %d keep, %d excluded' % (len(names), shown, len(names) - n_ex, n_ex))
 
     def set_rating(ts, r):
-        """Save the rating of ts at once (NO_RATING: none). The card stays until the next Show, also when
+        """Save the rating of ts at once (NO_RATING: none). Trash also excludes it (keep unticked, as if by
+        hand); a Trash changed to another rating is kept again. The card stays until the next Show, also when
         "Show rated" would hide it now."""
+        old = st['rating'].get(ts)
         if r in tv.RATINGS:
             st['rating'][ts] = r
         else:
@@ -469,6 +481,14 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
             msg.set('%s: %s (saved in %s)' % (ts, r if r in tv.RATINGS else 'no rating', tv.RATING))
         except OSError as e:
             messagebox.showerror('Not saved', 'Cannot write %s: %s' % (os.path.join(st['work'], tv.RATING), e))
+            return
+        if r == tv.TRASH and st['choice'].get(ts) != 'exclude':
+            set_keep(ts, False)
+            msg.set('%s: Trash, so excluded (easiermode post skips it; saved in %s and %s)' % (
+                ts, tv.RATING, tv.CHOICE))
+        elif old == tv.TRASH and r != tv.TRASH and st['choice'].get(ts) == 'exclude':
+            set_keep(ts, True)
+            msg.set('%s: %s, kept again (was excluded as Trash)' % (ts, r if r in tv.RATINGS else 'no rating'))
 
     def save():
         try:
@@ -551,7 +571,8 @@ def build(root, nb, tk, ttk, messagebox, filedialog, page, card, FAM, work_var):
         lrate = tk.StringVar(value=st['rating'].get(ts) or NO_RATING)
         lrbox = ttk.Combobox(hdr, textvariable=lrate, values=(NO_RATING,) + tv.RATINGS, state='readonly', width=10)
         lrbox.pack(side='right', padx=(0, 12))
-        lrbox.bind('<<ComboboxSelected>>', lambda e: set_rating(ts, lrate.get()))
+        lrbox.bind('<<ComboboxSelected>>', lambda e: (set_rating(ts, lrate.get()),
+                                                      keep.set(st['choice'].get(ts) != 'exclude')))
         tk.Label(hdr, text='rating', font=SMALL, fg=GRAY, bg='white').pack(side='right', padx=(0, 4))
 
         def reopen():
