@@ -53,6 +53,10 @@ def test_aretomo_command(tmp_path):
     cmd = recon.aretomo_command(s, 'warp_tiltseries/tiltstack/TS_1', 0)
     assert '-TiltAxis -84.2 -1 -DarkTol 0.01' in cmd and '-AtBin 4' in cmd and '-TiltCor 1' in cmd
     assert cmd.startswith('/opt/AreTomo3 -InPrefix warp_tiltseries/tiltstack/TS_1/')
+    import shlex                                     # an odd tilt-series name stays one argument (no shell code)
+    odd = recon.aretomo_command(s, 'warp_tiltseries/tiltstack/TS 1;touch x', 0)
+    words = shlex.split(odd)
+    assert words[1:3] == ['-InPrefix', 'warp_tiltseries/tiltstack/TS 1;touch x/']
 
 
 def test_missing_values(tmp_path):

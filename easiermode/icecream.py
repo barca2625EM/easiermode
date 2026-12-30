@@ -36,6 +36,7 @@ scripts/install_icecream.sh makes it).
 import glob
 import json
 import os
+import shlex
 import shutil
 import time
 import xml.etree.ElementTree as ET
@@ -244,7 +245,8 @@ def train_command(conf, gpus, log):
     sends the exchange through CPU memory instead (the model is small: no real slowdown). Not set when the user
     has set NCCL_P2P_DISABLE already."""
     env = 'NCCL_P2P_DISABLE=1 ' if len(gpus) > 1 and 'NCCL_P2P_DISABLE' not in os.environ else ''
-    return '%s%s train --config %s --device %s > %s 2>&1' % (env, EXE, conf, ','.join(map(str, gpus)), log)
+    return '%s%s train --config %s --device %s > %s 2>&1' % (env, EXE, shlex.quote(conf), ','.join(map(str, gpus)),
+                                                              shlex.quote(log))
 
 
 def _collect(tmp, names, out):

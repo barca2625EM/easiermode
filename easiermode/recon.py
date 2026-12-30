@@ -289,7 +289,8 @@ def aretomo_command(s, ts_dir, gpu, mode=None):
     (recon.aretomo_axis, see tilt_axis_flag) and -DarkTol 0.01 (keep dark tilts)."""
     return ('%s -InPrefix %s/ -InSuffix .st -OutDir %s/ -CorrCTF 0 -TiltCor %d -Cmd 1 -Serial 1 -VolZ 0 '
             '-AtBin %d -AlignZ 0 -SplitSum 0 -OutImod 1 -Gpu %s%s -DarkTol 0.01'
-            % (shlex.quote(s['aretomo']), ts_dir, ts_dir, s['tilt_cor'], s['atbin'], gpu, tilt_axis_flag(s, mode)))
+            % (shlex.quote(s['aretomo']), shlex.quote(ts_dir), shlex.quote(ts_dir), s['tilt_cor'], s['atbin'], gpu,
+               tilt_axis_flag(s, mode)))
 
 
 def parse_steps(text):

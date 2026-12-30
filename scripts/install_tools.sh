@@ -60,6 +60,7 @@ done
 WARP_VER=2.0.0dev41; EM_VER=1.2.7; TF_VER=2.15.1; MA_VER=0.3.0; TORCH_VER=2.8.0; TAU_VER=0.6.0
 AT_URL=https://github.com/czimaginginstitute/AreTomo3/releases/download/v2.2.2/AreTomo3_2.2.2_07-11-2025.zip
 AT_BIN=AreTomo3_2.2.2_07-11-2025
+AT_SHA256=a3455e1b4874e36c8e976df2e76cb47da0c5c82ef2edb0c0f3ea7f00f0adc610   # of $AT_BIN in the zip: a changed or broken download stops
 
 [ -z "$ROOT" ] && ROOT="$REPO/tools"
 case "$ONLY" in ''|warp|easymode|AreTomo3|cryoCARE|IceCream) ;; miss-alignment) MA=1 ;;
@@ -262,6 +263,12 @@ step "3/5 AreTomo3" "$L/aretomo3.log"
 T=$(mktemp -d "$ROOT/.dl_XXXX")      # own empty folder for the download
 curl -sSL -o "$T/at3.zip" "$AT_URL" 2>> "$L/aretomo3.log"
 ( cd "$T" && unzip -o at3.zip >> "$L/aretomo3.log" 2>&1 )
+got=$(sha256sum "$T/$AT_BIN" 2>/dev/null | cut -d' ' -f1)
+if [ "$got" != "$AT_SHA256" ]; then
+  echo "   STOP  AreTomo3 download is not the expected file (sha256 ${got:-none}, expected $AT_SHA256)."
+  echo "         Check the internet connection and $AT_URL, then run again."
+  exit 1
+fi
 A=$ROOT/AreTomo3
 mkdir -p "$A/bin" "$A/lib"
 cp "$T/$AT_BIN" "$A/bin/AreTomo3_2.2.2"; chmod +x "$A/bin/AreTomo3_2.2.2"

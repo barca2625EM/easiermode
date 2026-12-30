@@ -232,3 +232,11 @@ def test_predict_in_groups_writes_each_group_when_done(tmp_path):
         '%s_10.00Apx.mrc' % n for n in names if n != 'TS_6']
     assert any('exit 5, 6 of 7 tomograms written' in x for x in r.said)
     assert not os.path.isdir(os.path.join(w, icecream.DIR, 'predict_tmp'))
+
+
+def test_train_command_quotes_paths():
+    import shlex
+    from easiermode import icecream
+    c = icecream.train_command('/my data/ic/train config.json', [0], '/my data/ic/train.log')
+    words = shlex.split(c)
+    assert '/my data/ic/train config.json' in words and words[-2:] == ['/my data/ic/train.log', '2>&1']
