@@ -237,8 +237,8 @@ Everything easiermode starts runs in the right env. When you call a tool yoursel
   editable install, `pip show easiermode` prints `Editable project location`.
 - `which python` pointing into a tool env: the PATH was changed in this terminal (see above). Open a new terminal.
 - Updating easiermode: a `git clone` is updated with `git -C <easiermode> pull`; `git -C <easiermode> log -1`
-  shows which version you have. From a tarball (`easiermode-0.1.0-<date>.tar.gz`, root `easiermode/`): the version
-  number stays `0.1.0`, so `easiermode --version` cannot tell. Check that the update is applied with
+  shows which version you have. From a tarball (`easiermode-<version>-<date>.tar.gz`, root `easiermode/`): the version
+  number changes only with a release (e.g. `1.1.0`), so `easiermode --version` may not tell. Check that the update is applied with
   `diff -rq -x __pycache__ -x '*.egg-info' <unpacked>/easiermode <your repo>`: no lines about differing files means
   it is applied. Make a backup first without `tools/` and `models/`. The update copies files over the repo
   and keeps `tools/` and `models/`.

@@ -328,7 +328,7 @@ conda activate easiermode
 pip install -e ~/easiermode
 easiermode --version
 ```
-Expect: `easiermode 0.1.0` (or newer) and the line `easiermode folder : <its path>`. In every new terminal:
+Expect: `easiermode 1.1.0` (or newer) and the line `easiermode folder : <its path>`. In every new terminal:
 `conda activate easiermode`.
 (Packages you once installed with `pip install --user` live in `~/.local` and are ignored by easiermode and its
 tools on purpose: the env sets `PYTHONNOUSERSITE=1`. A pip line `Requirement already satisfied ... ~/.local` is
