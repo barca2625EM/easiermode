@@ -17,8 +17,9 @@ easiermode is plain Python and shell scripts; this repository is the complete so
 
 ## Third-party software
 
-easiermode does not contain the tools below. `scripts/install_tools.sh` downloads each one from its own source,
-together with its own copyright notices and license texts, which stay as they are. Their licenses apply to them.
+easiermode does not contain the tools below. `scripts/install_tools.sh` (with `scripts/install_cryocare.sh` and
+`scripts/install_icecream.sh`) downloads each one from its own source, together with its own copyright notices and
+license texts, which stay as they are. Their licenses apply to them.
 
 | Tool | License | Copyright notice (from the tool) | How easiermode uses it |
 |---|---|---|---|
@@ -26,9 +27,16 @@ together with its own copyright notices and license texts, which stay as they ar
 | Warp / WarpTools | GPL-3.0 | see the Warp distribution | runs it (command line) |
 | AreTomo3 | BSD-3-Clause | see the AreTomo3 distribution | runs it (command line) |
 | MissAlignment | BSD-3-Clause | see the MissAlignment distribution | runs it (command line) |
+| cryoCARE (with CSBDeep) | BSD-3-Clause | Copyright (c) 2020, juglab | runs it (command line; denoise methods `cryocare`, `cryocare_icecream`, `cryocare_iso`) |
+| IceCream | MIT | Copyright (c) 2025 swing-research | runs it (command line; denoise methods `icecream`, `cryocare_icecream`) |
 
-Names of the authors and organizations of these tools (in particular of the BSD-3-Clause tools AreTomo3 and
-MissAlignment) are used in this repository only to name and cite their tools. They do not endorse or promote
+Optional programs, used only when they are installed on the computer (easiermode does not install them; each is
+under its own license): UCSF ChimeraX (Video tab; free for noncommercial use) and IMOD's 3dmod ("Open in 3dmod").
+The Export tab writes movies with the ffmpeg build of the Python package `imageio-ffmpeg`, installed by
+`scripts/easy_install.sh` from PyPI with its own license.
+
+Names of the authors and organizations of these tools (in particular of the BSD-3-Clause tools AreTomo3,
+MissAlignment and cryoCARE) are used in this repository only to name and cite their tools. They do not endorse or promote
 easiermode, and easiermode is not part of, or made by the authors of, any of these tools.
 
 The pretrained easymode MissAlignment models (HuggingFace `mgflast/easymode-v2`) are not included, neither the

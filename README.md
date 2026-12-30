@@ -117,5 +117,15 @@ cite their work. Please cite them when you publish results made with easiermode.
 | easymode denoiser `--denoise iso` | (part of easymode) | Distilled from IsoNet2; easymode asks to cite it when you use these tomograms: Liu YT, Fan H, Jih J, Tran L, Zhang X, Zhou ZH. IsoNet2 determines cellular structures at submolecular resolution without averaging. *bioRxiv* (2025). [doi:10.64898/2025.12.09.693325](https://doi.org/10.64898/2025.12.09.693325) |
 | easymode denoiser `--denoise ddw` | (part of easymode) | Distilled from DeepDeWedge; easymode asks to cite it: Wiedemann S, Heckel R. A deep learning method for simultaneous denoising and missing wedge reconstruction in cryogenic electron tomography. *Nat Commun* 15, 8255 (2024). [doi:10.1038/s41467-024-51438-y](https://doi.org/10.1038/s41467-024-51438-y) |
 | MissAlignment | BSD-3-Clause | Chaillet ML, van Loenhout J, Leung MR, Burt A, Tegunov D. MissAlignment teaches itself better cryo-ET tilt-series alignment by making it worse. *bioRxiv* (2026). [doi:10.64898/2026.04.29.721716](https://doi.org/10.64898/2026.04.29.721716) |
+| cryoCARE (`--denoise cryocare`, `cryocare_icecream`, `cryocare_iso`) | BSD-3-Clause | Buchholz TO, Jordan M, Pigino G, Jug F. Cryo-CARE: Content-Aware Image Restoration for Cryo-Transmission Electron Microscopy Data. *2019 IEEE 16th International Symposium on Biomedical Imaging (ISBI 2019)*, 502-506 (2019). [doi:10.1109/ISBI.2019.8759519](https://doi.org/10.1109/ISBI.2019.8759519) |
+| | | Buchholz TO, Krull A, Shahidi R, Pigino G, Jekely G, Jug F. Content-aware image restoration for electron microscopy. *Methods Cell Biol* 152, 277-289 (2019). [doi:10.1016/bs.mcb.2019.05.001](https://doi.org/10.1016/bs.mcb.2019.05.001) |
+| IceCream (`--denoise icecream`, `cryocare_icecream`) | MIT | Kishore V, Debarnot V, Righetto RD, Engel BD, Dokmanic I. ICECREAM: high-fidelity equivariant cryo-electron tomography. *Acta Crystallogr D Struct Biol* 82, 295-313 (2026). [doi:10.1107/S2059798326001622](https://doi.org/10.1107/S2059798326001622) |
+
+Optional programs that easiermode uses only when they are installed on the computer (it does not install them):
+
+| Program | Used for | Cite |
+|---|---|---|
+| UCSF ChimeraX | Video tab, `easiermode video` | Meng EC, Goddard TD, Pettersen EF, Couch GS, Pearson ZJ, Morris JH, Ferrin TE. UCSF ChimeraX: Tools for structure building and analysis. *Protein Sci* 32, e4792 (2023). [doi:10.1002/pro.4792](https://doi.org/10.1002/pro.4792). ChimeraX also asks for an acknowledgment sentence in publications that use its images (see its credits page). |
+| IMOD (3dmod) | "Open in 3dmod" in the Tomograms tab | Kremer JR, Mastronarde DN, McIntosh JR. Computer visualization of three-dimensional image data using IMOD. *J Struct Biol* 116, 71-76 (1996). [doi:10.1006/jsbi.1996.0013](https://doi.org/10.1006/jsbi.1996.0013) |
 
 Preprints may since have been published in a journal; check the tool's own page for its current citation.
