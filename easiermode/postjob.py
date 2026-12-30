@@ -9,16 +9,24 @@ and writes them first, with an id it passes to each command in EASIERMODE_POST_J
 started, its settings (what it reads and writes; command-line choices such as --segment-input included, which
 easiermode.yaml does not have), process, start and end. A command started without that id (by hand) begins a new
 job of its own. Progress is counted from the output folders at the time of asking (listings only).
+
+A running command writes a heartbeat ('beat') into its step every BEAT_S seconds. On the same computer the
+process id says whether it still runs; for a command on another computer (a Slurm node) a heartbeat older than
+LOST_S means it is gone (killed by Slurm or out of memory, node down), so the card does not say running forever.
 """
 
 import json
 import os
 import socket
+import threading
 import time
 
 JOB_FILE = 'easiermode_post_job.json'
 ENV = 'EASIERMODE_POST_JOB'
 KINDS = ('post', 'destripe', 'level')
+BEAT_S = 60          # heartbeat of a running command
+LOST_S = 5 * 60      # no heartbeat for this long: the command on another computer is gone
+_beats = {}          # step number -> threading.Event that stops its heartbeat
 
 
 def _path(work):
@@ -69,11 +77,30 @@ def begin(work, kind, info):
     job['steps'].append({'kind': kind, 'info': info, 'started': time.time(), 'ended': None, 'code': None,
                          'pid': os.getpid(), 'host': socket.gethostname()})
     _write(work, job)
-    return len(job['steps']) - 1
+    i = len(job['steps']) - 1
+    ev = _beats[i] = threading.Event()
+    threading.Thread(target=_beat, args=(work, i, ev), daemon=True).start()
+    return i
+
+
+def _beat(work, i, ev):
+    """Every BEAT_S seconds until ev is set: the step's 'beat' = now (only while it is this process's step)."""
+    while not ev.wait(BEAT_S):
+        job = read(work)
+        if not job or not 0 <= i < len(job['steps']):
+            return
+        s = job['steps'][i]
+        if s.get('pid') != os.getpid() or s.get('ended') is not None or ev.is_set():
+            return
+        s['beat'] = time.time()
+        _write(work, job)
 
 
 def end(work, i, code):
     """The command of step i ended with this exit code."""
+    ev = _beats.pop(i, None)
+    if ev:
+        ev.set()
     job = read(work)
     if job and 0 <= i < len(job['steps']) and job['steps'][i].get('pid') == os.getpid():
         job['steps'][i].update(ended=time.time(), code=code)
@@ -81,11 +108,11 @@ def end(work, i, code):
 
 
 def alive(step):
-    """True while the step's process runs (on another computer: True, as far as we can tell)."""
+    """True while the step's process runs (on another computer: while its heartbeat is recent)."""
     if step.get('ended') is not None:
         return False
     if step.get('host') != socket.gethostname():
-        return True
+        return time.time() - float(step.get('beat') or step.get('started') or 0) < LOST_S
     try:
         os.kill(int(step.get('pid')), 0)
     except (OSError, TypeError, ValueError):
@@ -107,6 +134,7 @@ def _count_rows(work, step):
     from .status import _progress, _state
     info = step.get('info') or {}
     src, out = info.get('src', '?'), info.get('out', '?')
+    name = 'raw' if src.rstrip('/') == 'warp_tiltseries/reconstruction' else src       # short label
     try:
         if step['kind'] == 'destripe':
             from .destripe import todo
@@ -116,14 +144,14 @@ def _count_rows(work, step):
             left, names = todo(work, src, out, info.get('patterns') or ['*.mrc'], info.get('ts'),
                                bool(info.get('both')))
     except Exception as e:
-        return [('%s (%s)' % (step['kind'], src), 'unknown', 'could not count: %s' % e)]
+        return [('%s (%s)' % (step['kind'], name), 'unknown', 'could not count: %s' % e)]
     k, n = len(names) - len(left), len(names)
-    return [('%s (%s)' % (step['kind'], src), _state(k, n), 'tomograms %s -> %s/' % (_progress(k, n), out))]
+    return [('%s (%s)' % (step['kind'], name), _state(k, n), 'tomograms %s -> %s/' % (_progress(k, n), out))]
 
 
 def rows(cfg, work):
     """(job or None, [(label, state, detail)]): the stages of the job, in the order they run. States: done,
-    partial, running, not started, failed, stopped."""
+    partial, running, not started, failed, stopped, not run (planned, but the job ended before it)."""
     from .status import post_stages
     job = read(work)
     if not job:
@@ -148,8 +176,16 @@ def rows(cfg, work):
                     detail = '%s (exit code %s)' % (detail, code)
                 elif code is None:
                     state = 'stopped'
-                    detail = '%s (the process is gone)' % detail
+                    if s.get('host') != socket.gethostname():
+                        last = float(s.get('beat') or s.get('started') or 0)
+                        detail = '%s (no sign of it on %s for %d min: killed or out of memory?)' % (
+                            detail, s.get('host'), (time.time() - last) // 60)
+                    else:
+                        detail = '%s (the process is gone)' % detail
             out.append((label, state, detail))
+    last = steps[-1] if steps else None
+    over = last is not None and not alive(last) and last.get('code') != 0     # the job stopped before these
     for kind in job.get('planned', [])[len(steps):]:
-        out.append((kind, 'not started', 'waits for the steps before it'))
+        out.append((kind, 'not run', 'the step before it did not finish') if over
+                   else (kind, 'not started', 'waits for the steps before it'))
     return job, out

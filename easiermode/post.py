@@ -680,7 +680,7 @@ def _run_one(cfg, p, log_path):
                 runner.say('ERROR: segment failed (exit %d).' % code)
                 rc = 1
     except KeyboardInterrupt:
-        runner.say('STOPPED by the user (Ctrl+C). Run easiermode post --apply to continue; finished files are kept.')
+        runner.say('STOPPED (Stop button, Ctrl+C or scancel). Run easiermode post --apply to continue; finished files are kept.')
         rc = 130
     finally:
         runner.close()

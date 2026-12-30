@@ -219,3 +219,47 @@ def test_post_job_rows(tmp_path, monkeypatch):
     postjob._write(w, job)
     assert postjob.rows(cfg, w)[1][0][1:] == ('stopped', 'tomograms 0/4 (  0%) -> denoised_cryocare_leveled/ '
                                                          '(the process is gone)')
+
+
+def test_post_job_stopped_and_other_computer(tmp_path, monkeypatch):
+    """A step after a stopped one is 'not run'; a step on another computer runs while its heartbeat is recent and
+    is stopped when the heartbeat is old (killed by Slurm, out of memory)."""
+    import time
+    from easiermode import postjob
+    from easiermode.gui import parse_status
+    cfg = _post_job_project(tmp_path)
+    w = str(tmp_path)
+    monkeypatch.setenv(postjob.ENV, postjob.plan(w, ['easiermode destripe --config x --method cryocare',
+                                                    'easiermode level --config x --input cryocare']))
+    i = postjob.begin(w, 'destripe', {'src': 'denoised_cryocare', 'out': 'denoised_cryocare_destriped',
+                                      'patterns': ['*_10.00Apx.mrc']})
+    postjob.end(w, i, 130)
+    rows = postjob.rows(cfg, w)[1]
+    assert rows[0][1] == 'stopped' and rows[0][2].endswith('(exit code 130)')
+    assert rows[1] == ('level', 'not run', 'the step before it did not finish')
+    text = 'Stages\n' + ''.join('    %-34s %-12s %s\n' % r for r in rows)
+    assert [(r[1], r[3]) for r in parse_status(text)] == [('stopped', 0), ('not run', 0)]
+    job = postjob.read(w)
+    job['steps'][0].update(ended=None, code=None, host='node-07', beat=time.time() - 30)
+    postjob._write(w, job)
+    assert postjob.rows(cfg, w)[1][0][1] == 'running'
+    assert postjob.rows(cfg, w)[1][1] == ('level', 'not started', 'waits for the steps before it')
+    job['steps'][0]['beat'] = time.time() - 20 * 60
+    postjob._write(w, job)
+    r = postjob.rows(cfg, w)[1][0]
+    assert r[1] == 'stopped' and 'no sign of it on node-07 for 20 min' in r[2]
+
+
+def test_post_job_heartbeat(tmp_path, monkeypatch):
+    import time
+    from easiermode import postjob
+    monkeypatch.delenv(postjob.ENV, raising=False)
+    monkeypatch.setattr(postjob, 'BEAT_S', 0.05)
+    i = postjob.begin(str(tmp_path), 'level', {'src': 'a', 'out': 'b'})
+    time.sleep(0.4)
+    beat = postjob.read(str(tmp_path))['steps'][i].get('beat')
+    assert beat and time.time() - beat < 1
+    postjob.end(str(tmp_path), i, 0)
+    time.sleep(0.2)
+    s = postjob.read(str(tmp_path))['steps'][i]
+    assert s['code'] == 0 and s['ended'] is not None

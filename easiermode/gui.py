@@ -490,7 +490,7 @@ def cost_lines(text):
             l.strip().startswith('[segment')]
 
 
-STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|unknown|skipped|running|failed|stopped)\b\s*(.*)$')
+STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|not run|unknown|skipped|running|failed|stopped)\b\s*(.*)$')
 
 
 def parse_status(text):
@@ -506,7 +506,7 @@ def parse_status(text):
             m = STAGE_RE.match(line)
             if m:
                 pct = re.findall(r'\(\s*(\d+)%\)', m.group(3))
-                pc = int(pct[0]) if pct else (100 if m.group(2) == 'done' else 0 if m.group(2) == 'not started'
+                pc = int(pct[0]) if pct else (100 if m.group(2) == 'done' else 0 if m.group(2) in ('not started', 'not run')
                                               else None)
                 rows.append((m.group(1).strip(), m.group(2), m.group(3).strip(), pc))
     return rows
@@ -878,7 +878,7 @@ def main(work=None):
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.BAD, width=2.5)
                     cv.create_line(ix - 4, y - 4, ix + 4, y + 4, fill=theme.BAD, width=2.5)
                     cv.create_line(ix - 4, y + 4, ix + 4, y - 4, fill=theme.BAD, width=2.5)
-                elif state == 'skipped':
+                elif state in ('skipped', 'not run'):
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.WAIT, width=2, dash=(3, 3))
                 else:
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.WAIT, width=2)

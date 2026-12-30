@@ -297,7 +297,7 @@ def run_post_job(cfg):
         return 0
     log('Stages   (post job started %s)' % time.strftime('%Y-%m-%d %H:%M', time.localtime(float(job['started']))))
     for label, state, detail in rows:
-        log('    %-34s %-12s %s' % (label, state, detail))
+        log('    %-34s %-12s %s' % (label if len(label) < 34 else label + ' ', state, detail))   # 2+ spaces: the GUI splits there
     log('')
     return 0
 
@@ -377,7 +377,7 @@ def run_status(cfg, tools=False, show=10):
     log('')
     log('Stages   (MissAlignment mode: %s%s)' % (ma_mode, ' - skipped' if ma_mode == 'off' else ''))
     for label, state, detail in stages:
-        log('    %-34s %-12s %s' % (label, state, detail))
+        log('    %-34s %-12s %s' % (label if len(label) < 34 else label + ' ', state, detail))   # 2+ spaces: the GUI splits there
 
     # ---- progress journal (where a run stopped) --------------------------------------------------
     from . import progress

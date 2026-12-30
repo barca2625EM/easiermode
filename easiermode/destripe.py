@@ -80,12 +80,17 @@ def destripe_file(src, dst, keep_time=False):
         tmp = dst + '.part'
         if os.path.exists(tmp):
             os.remove(tmp)
-        with mrcfile.new_mmap(tmp, shape=vol.shape, mrc_mode=2, overwrite=True) as o:
-            for z in range(vol.shape[0]):
-                o.data[z] = np.asarray(vol[z], dtype=np.float32) - t
-            o.voxel_size = m.voxel_size
-            o.header.origin = m.header.origin
-            o.update_header_stats()
+        try:
+            with mrcfile.new_mmap(tmp, shape=vol.shape, mrc_mode=2, overwrite=True) as o:
+                for z in range(vol.shape[0]):
+                    o.data[z] = np.asarray(vol[z], dtype=np.float32) - t
+                o.voxel_size = m.voxel_size
+                o.header.origin = m.header.origin
+                o.update_header_stats()
+        except BaseException:                # stopped or failed: no half-written file left behind
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
     os.replace(tmp, dst)
     if keep_time:
         st = os.stat(src)
@@ -260,14 +265,16 @@ def run_destripe(cfg, inp=None, apply=False, method=None):
     if not apply:
         log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
-    from . import postjob
+    from . import postjob, progress
+    progress.catch_sigterm()                 # Stop button / scancel: a clean stop like Ctrl+C
     step = postjob.begin(work, 'destripe', {'src': src, 'out': out, 'patterns': list(patterns)})
     try:
         rc = run_folder(work, src, out, patterns, log)
     except KeyboardInterrupt:
-        postjob.end(work, step, 130)
-        raise
+        log('STOPPED (Stop button, Ctrl+C or scancel). Run the same command again to continue; finished '
+            'tomograms are kept.')
+        rc = 130
     postjob.end(work, step, rc)
     log.append_to(os.path.join(work, 'easiermode_destripe_%s.log' % time.strftime('%Y%m%d_%H%M%S')))
-    log('RESULT: %s' % ('done' if rc == 0 else 'some tomograms failed (see above)'))
+    log('RESULT: %s' % ('done' if rc == 0 else 'stopped' if rc == 130 else 'some tomograms failed (see above)'))
     return rc

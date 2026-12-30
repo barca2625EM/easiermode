@@ -100,13 +100,18 @@ def level_file(src, dst, n, both=False):
         shutil.copyfile(src, tmp)
         os.replace(tmp, dst)
         return 0.0, 0.0
-    with mrcfile.mmap(src, mode='r', permissive=True) as m:
-        out = level_array(m.data, n, both)
-        dtype = m.data.dtype if m.data.dtype in (np.float16, np.float32) else np.float32
-        with mrcfile.new(tmp, overwrite=True) as o:
-            o.set_data(out.astype(dtype, copy=False))
-            o.voxel_size = m.voxel_size
-            o.header.origin = m.header.origin
+    try:
+        with mrcfile.mmap(src, mode='r', permissive=True) as m:
+            out = level_array(m.data, n, both)
+            dtype = m.data.dtype if m.data.dtype in (np.float16, np.float32) else np.float32
+            with mrcfile.new(tmp, overwrite=True) as o:
+                o.set_data(out.astype(dtype, copy=False))
+                o.voxel_size = m.voxel_size
+                o.header.origin = m.header.origin
+    except BaseException:                    # stopped or failed: no half-written file left behind
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
     os.replace(tmp, dst)
     return done
 
@@ -221,13 +226,15 @@ def run_level(cfg, inp='raw', apply=False, method=None, both=False, ts=None):
         log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
     os.makedirs(os.path.join(work, out), exist_ok=True)
-    from . import postjob
+    from . import postjob, progress
+    progress.catch_sigterm()                 # Stop button / scancel: a clean stop like Ctrl+C
     step = postjob.begin(work, 'level', {'src': src, 'out': out, 'patterns': list(patterns), 'ts': ts, 'both': both})
     try:
         rc = _level_all(work, src, out, left, nm, both, log)
     except KeyboardInterrupt:
-        postjob.end(work, step, 130)
-        raise
+        log('STOPPED (Stop button, Ctrl+C or scancel). Run the same command again to continue; finished '
+            'tomograms are kept.')
+        rc = 130
     postjob.end(work, step, rc)
     return rc
 
