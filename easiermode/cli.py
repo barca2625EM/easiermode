@@ -204,6 +204,9 @@ def cmd_validate(args):
 
 
 def cmd_status(args):
+    if args.post_job:
+        from .status import run_post_job
+        return run_post_job(_load(args))
     from .status import run_status
     return run_status(_load(args), tools=args.tools)
 
@@ -560,6 +563,8 @@ def build_parser():
     s = sub.add_parser('status', help='show which stages are done / partial / not started')
     s.add_argument('--config', default=None, help='path to easiermode.yaml (default: ./easiermode.yaml)')
     s.add_argument('--tools', action='store_true', help='also check envs, AreTomo3, easymode settings and GPUs')
+    s.add_argument('--post-job', dest='post_job', action='store_true',
+                   help='only the stages of the last post job (easiermode post / destripe / level; the Post tab)')
     s.set_defaults(func=cmd_status)
 
     s = sub.add_parser('gui', help='a window that writes the commands for a new project, runs denoise/segment on a finished one '

@@ -221,6 +221,19 @@ def run_level(cfg, inp='raw', apply=False, method=None, both=False, ts=None):
         log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
     os.makedirs(os.path.join(work, out), exist_ok=True)
+    from . import postjob
+    step = postjob.begin(work, 'level', {'src': src, 'out': out, 'patterns': list(patterns), 'ts': ts, 'both': both})
+    try:
+        rc = _level_all(work, src, out, left, nm, both, log)
+    except KeyboardInterrupt:
+        postjob.end(work, step, 130)
+        raise
+    postjob.end(work, step, rc)
+    return rc
+
+
+def _level_all(work, src, out, left, nm, both, log):
+    """Level the files of left that have a plane; log and level_angles.csv. Returns an exit code."""
     t0 = time.time()
     rows, bad = [], 0
     todo_n = [n for n in left if nm[n] is not None]

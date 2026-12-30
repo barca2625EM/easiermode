@@ -260,7 +260,14 @@ def run_destripe(cfg, inp=None, apply=False, method=None):
     if not apply:
         log('RESULT: dry-run. Nothing was written. Now you can run the same command with --apply.')
         return 0
-    rc = run_folder(work, src, out, patterns, log)
+    from . import postjob
+    step = postjob.begin(work, 'destripe', {'src': src, 'out': out, 'patterns': list(patterns)})
+    try:
+        rc = run_folder(work, src, out, patterns, log)
+    except KeyboardInterrupt:
+        postjob.end(work, step, 130)
+        raise
+    postjob.end(work, step, rc)
     log.append_to(os.path.join(work, 'easiermode_destripe_%s.log' % time.strftime('%Y%m%d_%H%M%S')))
     log('RESULT: %s' % ('done' if rc == 0 else 'some tomograms failed (see above)'))
     return rc

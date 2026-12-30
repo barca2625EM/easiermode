@@ -506,6 +506,9 @@ easiermode status --config $P
 - validation report: `<work>/validation/report.html`; good tilt series: `<work>/validation/pass_list.txt`
 - denoised: `<work>/denoised_<method>/`; segmentations: `<work>/segmented/` of the raw tomograms,
   `<work>/segmented_<method>/` of a denoise method's tomograms (or your output folders)
+- denoise / segment / destripe / level run later on a finished project (`easiermode post`, `destripe`,
+  `level`; the Post tab): `easiermode status --config $P --post-job` shows only the last such job, step by
+  step, with the options of that run (e.g. `--segment-input`). The Post tab's progress card shows the same.
 
 Look at one tomogram (IMOD `3dmod`, napari) before using the rest.
 The Projects tab of `easiermode gui` (it opens there) lists the projects you worked on, newest first, with the

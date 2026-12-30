@@ -712,10 +712,15 @@ def run_post(cfg, apply=False, denoise=None, segment=None, method=None, ts=None)
     t0 = time.time()
     from . import progress
     progress.catch_sigterm()
+    from . import postjob
+    aw = os.path.abspath(os.path.expanduser(work))
+    step = postjob.begin(aw, 'post', {'denoise': dict(cfg.get('denoise') or {}), 'segment': dict(cfg.get('segment') or {}),
+                                      'args': {'denoise': denoise, 'segment': segment, 'method': method, 'ts': ts}})
     try:
-        rc = progress.phase(os.path.abspath(os.path.expanduser(work)), 'post', lambda: run_stages(cfg, p, log_path))
+        rc = progress.phase(aw, 'post', lambda: run_stages(cfg, p, log_path))
     except KeyboardInterrupt:
         rc = 130
+    postjob.end(aw, step, rc)
     if rc == 0 and denoise is None and segment is None and method is None and not ts:
         progress.write_snapshot(os.path.abspath(os.path.expanduser(work)), cfg, groups=('post',))   # config values only
     msg = 'easiermode post finished with code %d after %.1f h. Log: %s' % (rc, (time.time() - t0) / 3600, log_path)

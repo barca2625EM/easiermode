@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Van Andel Institute. Free software under the GNU GPL v3 or later: see LICENSE and NOTICE.md.
+"""The post job: what the last `easiermode post` / `destripe` / `level` run(s) on a finished project do, and how far
+they are. Shown alone in the Post tab's progress card (`easiermode status --post-job`), apart from the stages of
+the whole project.
+
+<work>/easiermode_post_job.json holds one job: the commands planned (the Post tab runs several one after the other
+and writes them first, with an id it passes to each command in EASIERMODE_POST_JOB) and, for each command that
+started, its settings (what it reads and writes; command-line choices such as --segment-input included, which
+easiermode.yaml does not have), process, start and end. A command started without that id (by hand) begins a new
+job of its own. Progress is counted from the output folders at the time of asking (listings only).
+"""
+
+import json
+import os
+import socket
+import time
+
+JOB_FILE = 'easiermode_post_job.json'
+ENV = 'EASIERMODE_POST_JOB'
+KINDS = ('post', 'destripe', 'level')
+
+
+def _path(work):
+    return os.path.join(work, JOB_FILE)
+
+
+def read(work):
+    """The job (dict) or None."""
+    try:
+        with open(_path(work)) as fh:
+            job = json.load(fh)
+        return job if isinstance(job, dict) and isinstance(job.get('steps'), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write(work, job):
+    """Atomic write. Never raises (a full disk must not stop the run)."""
+    p = _path(work)
+    try:
+        with open(p + '.part', 'w') as fh:
+            json.dump(job, fh, default=str, indent=1)
+        os.replace(p + '.part', p)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def kind_of(command):
+    """'easiermode destripe --config ...' -> 'destripe' (None for other commands)."""
+    words = command.split()
+    return words[1] if len(words) > 1 and words[0] == 'easiermode' and words[1] in KINDS else None
+
+
+def plan(work, commands):
+    """A new job with these commands (Post tab, before it runs them with --apply). Returns its id."""
+    job_id = '%.6f' % time.time()
+    _write(work, {'id': job_id, 'started': time.time(), 'planned': [kind_of(c) or '?' for c in commands],
+                  'steps': []})
+    return job_id
+
+
+def begin(work, kind, info):
+    """A command of the job starts (on --apply). Returns the step number, for end()."""
+    job = read(work)
+    job_id = os.environ.get(ENV, '')
+    if not job or not job_id or job.get('id') != job_id:
+        job = {'id': job_id or '%.6f' % time.time(), 'started': time.time(), 'planned': [kind], 'steps': []}
+    job['steps'].append({'kind': kind, 'info': info, 'started': time.time(), 'ended': None, 'code': None,
+                         'pid': os.getpid(), 'host': socket.gethostname()})
+    _write(work, job)
+    return len(job['steps']) - 1
+
+
+def end(work, i, code):
+    """The command of step i ended with this exit code."""
+    job = read(work)
+    if job and 0 <= i < len(job['steps']) and job['steps'][i].get('pid') == os.getpid():
+        job['steps'][i].update(ended=time.time(), code=code)
+        _write(work, job)
+
+
+def alive(step):
+    """True while the step's process runs (on another computer: True, as far as we can tell)."""
+    if step.get('ended') is not None:
+        return False
+    if step.get('host') != socket.gethostname():
+        return True
+    try:
+        os.kill(int(step.get('pid')), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def running_post(work):
+    """The settings ('info') of the `easiermode post` that runs now, or None."""
+    job = read(work)
+    for s in (job or {}).get('steps', [])[::-1]:
+        if s.get('kind') == 'post' and alive(s):
+            return s.get('info')
+    return None
+
+
+def _count_rows(work, step):
+    """(label, state, detail) of a destripe / level step: tomograms written against those it reads."""
+    from .status import _progress, _state
+    info = step.get('info') or {}
+    src, out = info.get('src', '?'), info.get('out', '?')
+    try:
+        if step['kind'] == 'destripe':
+            from .destripe import todo
+            left, names = todo(work, src, out, info.get('patterns') or ['*.mrc'])
+        else:
+            from .level import todo
+            left, names = todo(work, src, out, info.get('patterns') or ['*.mrc'], info.get('ts'),
+                               bool(info.get('both')))
+    except Exception as e:
+        return [('%s (%s)' % (step['kind'], src), 'unknown', 'could not count: %s' % e)]
+    k, n = len(names) - len(left), len(names)
+    return [('%s (%s)' % (step['kind'], src), _state(k, n), 'tomograms %s -> %s/' % (_progress(k, n), out))]
+
+
+def rows(cfg, work):
+    """(job or None, [(label, state, detail)]): the stages of the job, in the order they run. States: done,
+    partial, running, not started, failed, stopped."""
+    from .status import post_stages
+    job = read(work)
+    if not job:
+        return None, []
+    out = []
+    steps = job['steps']
+    for i, s in enumerate(steps):
+        if s.get('kind') == 'post':
+            r = [x for x in post_stages(cfg, work, run=s.get('info') or {}) if x[1] != 'skipped']
+        else:
+            r = _count_rows(work, s)
+        live = alive(s)
+        code = s.get('code')
+        first = True                         # only the first stage not done is where the command is (or stopped)
+        for label, state, detail in r:
+            if state != 'done' and first:
+                first = False
+                if live:
+                    state = 'running'
+                elif code not in (None, 0):
+                    state = 'stopped' if code in (130, 143) else 'failed'
+                    detail = '%s (exit code %s)' % (detail, code)
+                elif code is None:
+                    state = 'stopped'
+                    detail = '%s (the process is gone)' % detail
+            out.append((label, state, detail))
+    for kind in job.get('planned', [])[len(steps):]:
+        out.append((kind, 'not started', 'waits for the steps before it'))
+    return job, out

@@ -142,3 +142,80 @@ def test_running_denoise_row(tmp_path):
     row = status.post_stages(cfg, str(tmp_path))[0]
     assert row[1] == 'running' and row[2].startswith('now: IceCream training 2500/25000 (10%)')
     assert row[2].endswith('tomograms 0/3 (  0%) -> denoised_icecream/')
+
+
+
+def _post_job_project(tmp_path):
+    rec = tmp_path / 'warp_tiltseries' / 'reconstruction'
+    rec.mkdir(parents=True)
+    for i in range(4):
+        (rec / ('TS_%d_10.00Apx.mrc' % i)).write_text('')
+    (tmp_path / 'denoised_cryocare').mkdir()
+    for i in range(4):
+        (tmp_path / 'denoised_cryocare' / ('TS_%d_10.00Apx.mrc' % i)).write_text('')
+    out = tmp_path / 'segmented_cryocare'
+    out.mkdir()
+    for i in range(3):
+        (out / ('TS_%d_10.00Apx__membrane.mrc' % i)).write_text('')
+    return {'project': {'work': str(tmp_path)}, 'recon': {'tomo_apix': 10.0},
+            'denoise': {'enabled': True, 'method': 'cryocare'},
+            'segment': {'enabled': False, 'input': 'raw', 'features': ['membrane']}}
+
+
+def test_rows_follow_the_running_post_run(tmp_path, monkeypatch):
+    """The Post tab gives --segment-input etc. for one run only: while that run goes on, status shows what it
+    does, not what easiermode.yaml says; after it, easiermode.yaml again."""
+    from easiermode import postjob, status
+    cfg = _post_job_project(tmp_path)
+    yaml_rows = status.post_stages(cfg, str(tmp_path))
+    assert yaml_rows[0][1] == 'done' and yaml_rows[1] == ('segment', 'skipped', 'off (segment.enabled)')
+    monkeypatch.delenv(postjob.ENV, raising=False)
+    info = {'denoise': cfg['denoise'], 'segment': dict(cfg['segment'], input='cryocare',
+                                                       features=['membrane', 'microtubule']),
+            'args': {'denoise': False, 'segment': True, 'method': 'cryocare', 'ts': None}}
+    i = postjob.begin(str(tmp_path), 'post', info)                      # this process: alive
+    rows = status.post_stages(cfg, str(tmp_path))
+    assert rows[0] == ('denoise', 'skipped', 'off (denoise.enabled)')
+    assert rows[1] == ('segment (membrane, microtubule)', 'partial', 'files 3/8 ( 38%) -> segmented_cryocare/')
+    postjob.end(str(tmp_path), i, 0)
+    assert status.post_stages(cfg, str(tmp_path)) == yaml_rows          # finished: easiermode.yaml again
+
+
+def test_post_job_rows(tmp_path, monkeypatch):
+    """The Post tab's chain is one job: planned steps wait, the running one runs, a failed one says so; a
+    command started by hand begins a new job."""
+    from easiermode import postjob, status
+    from easiermode.gui import parse_status
+    cfg = _post_job_project(tmp_path)
+    w = str(tmp_path)
+    assert postjob.rows(cfg, w) == (None, [])
+    job_id = postjob.plan(w, ['easiermode post --config x --segment', 'easiermode destripe --config x --method cryocare'])
+    monkeypatch.setenv(postjob.ENV, job_id)
+    info = {'denoise': cfg['denoise'], 'segment': dict(cfg['segment'], input='cryocare'),
+            'args': {'denoise': False, 'segment': True, 'method': 'cryocare', 'ts': None}}
+    i = postjob.begin(w, 'post', info)
+    job, rows = postjob.rows(cfg, w)
+    assert rows == [('segment (membrane)', 'running', 'files 3/4 ( 75%) -> segmented_cryocare/'),
+                    ('destripe', 'not started', 'waits for the steps before it')]
+    (tmp_path / 'segmented_cryocare' / 'TS_3_10.00Apx__membrane.mrc').write_text('')
+    postjob.end(w, i, 0)
+    j = postjob.begin(w, 'destripe', {'src': 'denoised_cryocare', 'out': 'denoised_cryocare_destriped',
+                                      'patterns': ['*_10.00Apx.mrc']})
+    (tmp_path / 'denoised_cryocare_destriped').mkdir()
+    (tmp_path / 'denoised_cryocare_destriped' / 'TS_0_10.00Apx.mrc').write_text('')
+    postjob.end(w, j, 1)
+    job, rows = postjob.rows(cfg, w)
+    assert len(job['steps']) == 2 and rows[0][1] == 'done'
+    assert rows[1] == ('destripe (denoised_cryocare)', 'failed',
+                       'tomograms 1/4 ( 25%) -> denoised_cryocare_destriped/ (exit code 1)')
+    text = 'Stages\n' + ''.join('    %-34s %-12s %s\n' % r for r in rows)
+    assert [(r[1], r[3]) for r in parse_status(text)] == [('done', 100), ('failed', 25)]
+    monkeypatch.delenv(postjob.ENV)                                     # by hand: a new job
+    k = postjob.begin(w, 'level', {'src': 'denoised_cryocare', 'out': 'denoised_cryocare_leveled',
+                                   'patterns': ['*_10.00Apx.mrc']})
+    job = postjob.read(w)
+    assert job['id'] != job_id and [s['kind'] for s in job['steps']] == ['level'] and job['planned'] == ['level']
+    job['steps'][k]['pid'] = 99999999                                   # its process is gone
+    postjob._write(w, job)
+    assert postjob.rows(cfg, w)[1][0][1:] == ('stopped', 'tomograms 0/4 (  0%) -> denoised_cryocare_leveled/ '
+                                                         '(the process is gone)')

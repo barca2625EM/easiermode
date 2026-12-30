@@ -6,8 +6,9 @@ Tabs, in order: Tools shows the tools in use and installs / connects them (easie
 before anything is installed: scripts/setup_gui.sh). Project only builds the commands (to copy into a terminal).
 Post runs easiermode post (denoise, segment) and destripe on a finished project: a dry-run first, then, after you
 confirm, the same commands with --apply, as children of the window (closing it stops them; finished tomograms are
-kept). At the bottom of each tab: its progress in percent (Tools: the install steps; Project and Post: the
-project, from `easiermode status`, which only reads folder listings and logs). A plain desktop window (Tkinter,
+kept). At the bottom of each tab: its progress in percent (Tools: the install steps; Project: the project,
+from `easiermode status`, which only reads folder listings and logs; Post: only the last post job, from
+`easiermode status --post-job`, see postjob.py). A plain desktop window (Tkinter,
 part of Python): on an HPC it opens in an interactive desktop session (e.g. Open OnDemand); no web server, no
 tunnel. On a cluster, run the commands in a terminal of that interactive GPU session.
 """
@@ -489,7 +490,7 @@ def cost_lines(text):
             l.strip().startswith('[segment')]
 
 
-STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|unknown|skipped|running)\b\s*(.*)$')
+STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|unknown|skipped|running|failed|stopped)\b\s*(.*)$')
 
 
 def parse_status(text):
@@ -603,13 +604,15 @@ def continue_state(work):
     return False, ''
 
 
-def run_status(work, timeout=300):
-    """Text of `easiermode status --config <work>/easiermode.yaml` (same Python, no shell)."""
+def run_status(work, timeout=300, post_job=False):
+    """Text of `easiermode status --config <work>/easiermode.yaml` (same Python, no shell); post_job: only the
+    stages of the last post job (--post-job)."""
     conf = os.path.join(work, 'easiermode.yaml')
     if not os.path.isfile(conf):
         return 'No easiermode.yaml in %s yet: run the commands of the Project tab first.' % work
     try:
-        out = subprocess.run([sys.executable, '-m', 'easiermode.cli', 'status', '--config', conf],
+        out = subprocess.run([sys.executable, '-m', 'easiermode.cli', 'status', '--config', conf]
+                             + (['--post-job'] if post_job else []),
                              capture_output=True, text=True, timeout=timeout, encoding='utf-8', errors='replace',
                              env=UTF8_ENV())
         return out.stdout + out.stderr
@@ -803,14 +806,16 @@ def main(work=None):
         from .setup_gui import text_box
         return text_box(tk, ttk, parent, height, (MONO, 10))
 
-    def progress_panel(body):
+    def progress_panel(body, post_job=False):
         """The progress card: a ring with the whole run's percent, a headline (the current stage; while a run goes
         on in this window also its time estimate from RunClock) and the stages of `easiermode status` as a list.
+        post_job (Post tab): only the stages of the last post job (`easiermode status --post-job`), not the
+        whole project.
         Returns (refresh, follow, clock_start, clock_feed, clock_stop): follow(True) refreshes every
         AUTO_REFRESH_S while a run goes on; clock_feed(line) is True for a progress counter, which then stays
         out of the output box."""
         import time
-        head, inner = card(body, 'Progress')
+        head, inner = card(body, 'Progress of the post job' if post_job else 'Progress')
         note = tk.StringVar(value='')
         auto = tk.BooleanVar(value=False)
         ttk.Button(head, text='Refresh', command=lambda: refresh()).pack(side='right')
@@ -836,7 +841,9 @@ def main(work=None):
             elif cur is None:
                 tag, title = 'PROGRESS', 'All steps done'
             else:
-                tag = 'RUNNING IN THIS WINDOW' if running else 'PROGRESS OF THE WORKING FOLDER'
+                tag = ('RUNNING IN THIS WINDOW' if running else
+                       ('POST JOB RUNNING' if any(r[1] == 'running' for r in rows) else 'LAST POST JOB') if post_job
+                       else 'PROGRESS OF THE WORKING FOLDER')
                 title = 'Step %d of %d  ·  %s' % (cur + 1, len(use), pretty_stage(use[cur][0]))
             if running and st['clock'].headline():
                 tag, title = 'RUNNING IN THIS WINDOW', st['clock'].headline()
@@ -850,7 +857,7 @@ def main(work=None):
                 cv.create_arc(cx - r, cy - r, cx + r, cy + r, start=90, extent=-3.6 * min(o, 99.9), style='arc',
                               outline=theme.ACC, width=12)
             cv.create_text(cx, cy - 6, text='%s%%' % o if o is not None else '--', font=(FAM, 18, 'bold'), fill=HEAD)
-            cv.create_text(cx, cy + 18, text='whole run', font=(FAM, 9), fill=GRAY)
+            cv.create_text(cx, cy + 18, text='this job' if post_job else 'whole run', font=(FAM, 9), fill=GRAY)
             y = 112
             import tkinter.font as tkfont
             fb = tkfont.Font(cv, family=FAM, size=12, weight='bold')
@@ -867,6 +874,10 @@ def main(work=None):
                 elif run_row:
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, fill=theme.ACC2, outline=theme.ACC, width=2.5)
                     cv.create_oval(ix - 4, y - 4, ix + 4, y + 4, fill=theme.ACC, outline='')
+                elif state in ('failed', 'stopped'):
+                    cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.BAD, width=2.5)
+                    cv.create_line(ix - 4, y - 4, ix + 4, y + 4, fill=theme.BAD, width=2.5)
+                    cv.create_line(ix - 4, y + 4, ix + 4, y - 4, fill=theme.BAD, width=2.5)
                 elif state == 'skipped':
                     cv.create_oval(ix - 11, y - 11, ix + 11, y + 11, outline=theme.WAIT, width=2, dash=(3, 3))
                 else:
@@ -880,7 +891,8 @@ def main(work=None):
                     cv.create_text(bx + 232, y, text='%d %%' % pc, font=(FAM, 12, 'bold'), fill=theme.ACC, anchor='w')
                 else:
                     cv.create_text(bx, y, text={'done': 'done', 'not started': 'waiting', 'skipped': 'skipped'}.get(
-                        state, state), font=(FAM, 11), fill=theme.OK if state == 'done' else GRAY, anchor='w')
+                        state, state), font=(FAM, 11), anchor='w',
+                        fill=theme.OK if state == 'done' else theme.BAD if state in ('failed', 'stopped') else GRAY)
                 cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=max(120, w - bx - 300))
             if int(cv.cget('height')) != y + 30:
                 cv.configure(height=y + 30)
@@ -901,15 +913,19 @@ def main(work=None):
             note.set('reading ...')
 
             def job():
-                rows = parse_status(run_status(work))
-                rows += output_rows(work, set(re.findall(r'-> (\S+?)/', ' '.join(r[2] for r in rows))))
+                if post_job:
+                    rows = parse_status(run_status(work, post_job=True))
+                else:
+                    rows = parse_status(run_status(work))
+                    rows += output_rows(work, set(re.findall(r'-> (\S+?)/', ' '.join(r[2] for r in rows))))
                 root.after(0, show, rows)
             threading.Thread(target=job, daemon=True).start()
 
         def show(rows):
             st['busy'] = False
             st['rows'] = rows
-            st['msg'] = 'No stages found (see easiermode status)'
+            st['msg'] = ('No post job in this folder yet: Run (above) starts one' if post_job
+                         else 'No stages found (see easiermode status)')
             note.set('updated %s' % time.strftime('%H:%M'))
             draw()
 
@@ -1348,7 +1364,7 @@ def main(work=None):
               justify='left').pack(anchor='w', pady=(2, 0))
     qh, cr = card(qbody, 'Run', expand=True)
     (post_refresh, post_follow, qclock_start, qclock_feed,
-     qclock_stop) = progress_panel(qbody)                       # ring + stages, below the run card
+     qclock_stop) = progress_panel(qbody, post_job=True)        # ring + the post job's stages, below the run card
     which = ttk.Frame(cr)
     which.pack(fill='x', pady=(0, 4))
     ttk.Label(which, text='Tilt series:  ').pack(side='left')
@@ -1390,6 +1406,10 @@ def main(work=None):
         """Run cmds one after the other (same Python; no shell); output into the box."""
         w = var['work'].get().strip()
         pout.delete('1.0', 'end')
+        env = UTF8_ENV()
+        if apply:                               # the progress card follows these commands as one post job
+            from . import postjob
+            env[postjob.ENV] = postjob.plan(w, cmds)
 
         def job():
             text, code = '', 0
@@ -1398,7 +1418,7 @@ def main(work=None):
                 root.after(0, say, '$ %s%s\n' % (c, ' --apply' if apply else ''))
                 try:
                     pr = subprocess.Popen(argv, cwd=w, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                          bufsize=1, encoding='utf-8', errors='replace', env=UTF8_ENV())
+                                          bufsize=1, encoding='utf-8', errors='replace', env=env)
                 except OSError as e:
                     root.after(0, say, 'ERROR: %s\n' % e)
                     code = 1

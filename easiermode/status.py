@@ -239,12 +239,21 @@ def missalignment_stage(cfg, work):
     return ('MissAlignment', state, detail + ' -> %s/' % MA_DIR)
 
 
-def post_stages(cfg, work, n_expected=None):
+def post_stages(cfg, work, n_expected=None, run=None):
     """Stage rows for denoise and segment (easiermode post): files in their output folders against the
-    tomograms they will use (before any tomogram exists: n_expected, the tilt series). Skipped when off."""
+    tomograms they will use (before any tomogram exists: n_expected, the tilt series). Skipped when off.
+    While an `easiermode post` run goes on: the settings of that run (its command-line choices, e.g. the Post
+    tab's --segment-input, are not in easiermode.yaml; run: the settings of a post run, see postjob.py)."""
     from .post import _count, post_settings
+    from .postjob import running_post
+    if run is None:
+        run = running_post(work)
+    kw = {}
+    if run:
+        cfg = dict(cfg, denoise=run.get('denoise') or {}, segment=run.get('segment') or {})
+        kw = dict((k, v) for k, v in (run.get('args') or {}).items() if k in ('denoise', 'segment', 'method', 'ts'))
     try:
-        p = post_settings(cfg)
+        p = post_settings(cfg, **kw)
     except Exception as e:
         return [('denoise / segment', 'unknown', 'settings: %s' % e)]
     n = _count(work, p['raw_dir'], p['patterns']) or n_expected or 0
@@ -252,7 +261,7 @@ def post_stages(cfg, work, n_expected=None):
     d, g = p['denoise'], p['segment']
     if d['enabled']:
         for i, m in enumerate(d['methods']):           # several methods: one row each, in the order they run
-            dm = d if i == 0 and len(d['methods']) == 1 else post_settings(cfg, method=m)['denoise']
+            dm = d if i == 0 and len(d['methods']) == 1 else post_settings(cfg, **dict(kw, method=m))['denoise']
             k = len([x for x in (_ls(os.path.join(work, dm['output'])) or []) if x.endswith('.mrc')])
             state = _state(k, n)
             detail = 'tomograms %s -> %s/%s' % (_progress(k, n), dm['output'], '' if len(d['methods']) == 1 else
@@ -273,6 +282,24 @@ def post_stages(cfg, work, n_expected=None):
     else:
         rows.append(('segment', 'skipped', 'off (segment.enabled)'))
     return rows
+
+
+def run_post_job(cfg):
+    """easiermode status --post-job: only the stages of the last post job (postjob.py), in the same table."""
+    from . import postjob
+    work = os.path.abspath(os.path.expanduser(cfg['project']['work']))
+    log = Log()
+    log.header('status', None, config=cfg.get('_path', '?'), work=work)
+    job, rows = postjob.rows(cfg, work)
+    log('')
+    if not job:
+        log('No post job in this folder yet (easiermode post / destripe / level with --apply start one).')
+        return 0
+    log('Stages   (post job started %s)' % time.strftime('%Y-%m-%d %H:%M', time.localtime(float(job['started']))))
+    for label, state, detail in rows:
+        log('    %-34s %-12s %s' % (label, state, detail))
+    log('')
+    return 0
 
 
 def run_status(cfg, tools=False, show=10):
