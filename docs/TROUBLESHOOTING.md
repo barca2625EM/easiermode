@@ -164,6 +164,11 @@ about them. Most are checked automatically; this list explains the messages.
   IceCream prediction: alive for hours with empty `icecream_cc/predict_gpu*.log`. Look at the newest of those
   logs; if nothing moves, press Stop (or `scancel`) and run the same command again: finished tomograms and trained
   models are kept. Another limit in minutes: `export EASIERMODE_STALL_MIN=60` before starting the GUI or the job.
+- IceCream prediction on several GPUs at 5000% CPU per process for hours, logs still empty: each process started
+  one CPU thread per CPU of the node (4 processes: 4x too many), and the CPU parts of predict (loading, rotation
+  table, padding) crawled. easiermode now gives each process its share (`OMP_NUM_THREADS`, printed as `icecream: N
+  CPU threads for each process`); a value you set in `OMP_NUM_THREADS` yourself is kept. A few minutes of CPU
+  before the progress bar appears are normal.
 - Per-movie CTF numbers can all sit at the fit limit; the tilt-series CTF resolution in the XML is the useful one.
 - Denoise: run iso, n2n and ddw separately on the same reconstruction and compare; do not chain them. Use the
   raw (not denoised) tomograms for subtomogram averaging.

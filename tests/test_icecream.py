@@ -240,3 +240,20 @@ def test_train_command_quotes_paths():
     c = icecream.train_command('/my data/ic/train config.json', [0], '/my data/ic/train.log')
     words = shlex.split(c)
     assert '/my data/ic/train config.json' in words and words[-2:] == ['/my data/ic/train.log', '2>&1']
+
+
+def test_cpu_threads_are_shared_out_between_the_processes(monkeypatch, tmp_path):
+    """Each parallel predict process gets its share of the CPUs (OMP_NUM_THREADS), not all of them; a value the user
+    set in OMP_NUM_THREADS is kept."""
+    monkeypatch.setattr(os, 'sched_getaffinity', lambda pid: set(range(64)), raising=False)
+    assert icecream.cpu_threads(4) == 16 and icecream.cpu_threads(1) == 64 and icecream.cpu_threads(100) == 1
+    monkeypatch.delenv('OMP_NUM_THREADS', raising=False)
+    cmd = icecream.gpu_command(str(tmp_path), 'rec', ['a.mrc'], {'a.mrc': 'a.tlt'}, 2, 'tmp', 'out', threads=16)
+    assert cmd.startswith('( export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16; rc=0; ')
+    out = subprocess.run(['bash', '-c', '( %src=0; echo $OMP_NUM_THREADS; exit $rc )' % icecream.thread_env(16)],
+                         capture_output=True, text=True)
+    assert out.stdout.strip() == '16'
+    monkeypatch.setenv('OMP_NUM_THREADS', '8')
+    assert icecream.thread_env(16) == ''
+    assert 'OMP_NUM_THREADS' not in icecream.gpu_command(str(tmp_path), 'rec', ['a.mrc'], {'a.mrc': 'a.tlt'}, 2,
+                                                         'tmp', 'out', threads=16)

@@ -223,10 +223,30 @@ def predict_command(work, raw_dir, names, angle_paths, gpu, out_dir, d=DIR, hroo
         ev, od, an))
 
 
-def gpu_command(work, raw_dir, names, angle_paths, gpu, tmp, out, d=DIR, hroot=None, crop=None, group=None):
+def cpu_threads(n_procs):
+    """CPU threads for each of n_procs IceCream processes that run at the same time: the CPUs this process may use
+    (Slurm's allocation on a node) shared out. PyTorch otherwise starts one thread per CPU of the node in EVERY
+    process: with 4 processes 4x too many, and the CPU parts of predict (loading, rotation table, padding, putting
+    the cubes together) then ran for hours at 5000% CPU each without getting anywhere (2026-12-31, 4 GPUs)."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        n = os.cpu_count() or 1
+    return max(1, n // max(1, int(n_procs)))
+
+
+def thread_env(n_threads):
+    """'export OMP_NUM_THREADS=N MKL_NUM_THREADS=N; ' for a subshell; '' when the user has set OMP_NUM_THREADS."""
+    if not n_threads or 'OMP_NUM_THREADS' in os.environ:
+        return ''
+    return 'export OMP_NUM_THREADS=%d MKL_NUM_THREADS=%d; ' % (n_threads, n_threads)
+
+
+def gpu_command(work, raw_dir, names, angle_paths, gpu, tmp, out, d=DIR, hroot=None, crop=None, group=None,
+                threads=None):
     """The icecream predict calls for one GPU, one after the other, group tomograms each; after each call its
     tomograms are moved from tmp to out/<name>. A failed call does not stop the next ones; the exit code is the
-    last non-zero one. In a subshell, for parallel_command."""
+    last non-zero one. In a subshell, for parallel_command; threads: CPU threads of its calls (cpu_threads)."""
     q = lambda s: "'%s'" % s.replace("'", "'\\''")
     group = max(1, int(group or GROUP))
     steps = []
@@ -236,7 +256,7 @@ def gpu_command(work, raw_dir, names, angle_paths, gpu, tmp, out, d=DIR, hroot=N
             q(os.path.join(tmp, n[:-4] if n.lower().endswith('.mrc') else n)), q(os.path.join(out, n))) for n in part)
         steps.append('{ %s || rc=$?; %s }' % (
             predict_command(work, raw_dir, part, angle_paths, gpu, tmp, d, hroot, crop), mv))
-    return '( rc=0; %s; exit $rc )' % '; '.join(steps)
+    return '( %src=0; %s; exit $rc )' % (thread_env(threads), '; '.join(steps))
 
 
 def train_command(conf, gpus, log):
@@ -353,8 +373,12 @@ def run(p, runner, gpus, dname=DIR, hroot=None):
     os.makedirs(out, exist_ok=True)
     write_smooth_script(work, dname)
     t0 = time.time() - 2
+    threads = cpu_threads(len(parts))
+    runner.say('icecream: %d CPU threads for each process' % threads if 'OMP_NUM_THREADS' not in os.environ
+               else 'icecream: CPU threads as set in OMP_NUM_THREADS=%s' % os.environ['OMP_NUM_THREADS'])
     code = runner.run(parallel_command(
-        [(gpu_command(work, raw_dir, x, angle_paths, g, tmp, out, dname, hroot, d.get('icecream_crop')),
+        [(gpu_command(work, raw_dir, x, angle_paths, g, tmp, out, dname, hroot, d.get('icecream_crop'),
+                      threads=threads),
           os.path.join(dname, 'predict_gpu%d.log' % g))
          for g, x in zip(gpus, parts)]))[0]
     _collect(tmp, todo, out)                        # anything the shell did not move
