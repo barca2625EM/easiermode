@@ -158,6 +158,12 @@ about them. Most are checked automatically; this list explains the messages.
 - Check the handedness (`easiermode validate` reports it). Wrong handedness makes tomograms look like noise.
 - Never delete `warp_frameseries/`: rebuilding it means hours of motion correction, and later steps
   (re-extraction, M) need it.
+- Post tab card `POST JOB MAYBE STUCK` / `no new log output for N min: maybe stuck`: the post job still runs (its
+  heartbeat is recent), but for 30 minutes nothing wrote a log: not its own `easiermode_post_<time>.log` (which
+  gets the tools' live output) nor the tool logs in `cryocare/`, `icecream/`, `icecream_cc/`. Seen once with
+  IceCream prediction: alive for hours with empty `icecream_cc/predict_gpu*.log`. Look at the newest of those
+  logs; if nothing moves, press Stop (or `scancel`) and run the same command again: finished tomograms and trained
+  models are kept. Another limit in minutes: `export EASIERMODE_STALL_MIN=60` before starting the GUI or the job.
 - Per-movie CTF numbers can all sit at the fit limit; the tilt-series CTF resolution in the XML is the useful one.
 - Denoise: run iso, n2n and ddw separately on the same reconstruction and compare; do not chain them. Use the
   raw (not denoised) tomograms for subtomogram averaging.

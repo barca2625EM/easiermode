@@ -263,3 +263,39 @@ def test_post_job_heartbeat(tmp_path, monkeypatch):
     time.sleep(0.2)
     s = postjob.read(str(tmp_path))['steps'][i]
     assert s['code'] == 0 and s['ended'] is not None
+
+
+def test_post_job_maybe_stuck(tmp_path, monkeypatch):
+    """A step that still runs but has written no log for STALL_S is shown running with a 'maybe stuck' warning; the
+    heartbeat notes the newest log time ('active') from the work folder and the tool log folders."""
+    import os
+    import time
+    from easiermode import postjob
+    from easiermode.gui import STUCK, parse_status
+    cfg = _post_job_project(tmp_path)
+    w = str(tmp_path)
+    monkeypatch.delenv(postjob.ENV, raising=False)
+    os.makedirs(os.path.join(w, 'icecream_cc'))
+    old = time.time() - 3 * 3600
+    for f in ('easiermode_post_x.log', 'icecream_cc/predict_gpu0.log'):
+        open(os.path.join(w, f), 'w').close()
+        os.utime(os.path.join(w, f), (old, old))
+    assert abs(postjob.last_log_time(w) - old) < 2
+    monkeypatch.setattr(postjob, 'BEAT_S', 0.05)
+    i = postjob.begin(w, 'destripe', {'src': 'denoised_cryocare', 'out': 'denoised_cryocare_destriped',
+                                      'patterns': ['*_10.00Apx.mrc']})
+    time.sleep(0.4)
+    s = postjob.read(w)['steps'][i]
+    assert abs(s['active'] - old) < 2
+    assert postjob.quiet_min(s) is None                  # started just now: counted from the start
+    job = postjob.read(w)
+    job['steps'][i]['started'] = old - 60
+    postjob._write(w, job)
+    r = postjob.rows(cfg, w)[1][0]
+    assert r[1] == 'running' and 'no new log output for 180 min' in r[2] and STUCK in r[2]
+    text = 'Stages\n' + ''.join('    %-34s %-12s %s\n' % x for x in [r])
+    assert parse_status(text)[0][1] == 'running'
+    open(os.path.join(w, 'icecream_cc', 'predict_gpu0.log'), 'a').write('Using device: cuda:0\n')
+    time.sleep(0.3)                                      # the next heartbeat sees the new log line
+    assert STUCK not in postjob.rows(cfg, w)[1][0][2]
+    postjob.end(w, i, 0)

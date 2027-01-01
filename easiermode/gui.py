@@ -490,6 +490,7 @@ def cost_lines(text):
             l.strip().startswith('[segment')]
 
 
+STUCK = 'maybe stuck'      # in a running stage's detail: no log written for a long time (postjob.STALL_S)
 STAGE_RE = re.compile(r'^ {4}(\S.*?) {2,}(done|partial|not started|not run|unknown|skipped|running|failed|stopped)\b\s*(.*)$')
 
 
@@ -842,13 +843,15 @@ def main(work=None):
                 tag, title = 'PROGRESS', 'All steps done'
             else:
                 tag = ('RUNNING IN THIS WINDOW' if running else
-                       ('POST JOB RUNNING' if any(r[1] == 'running' for r in rows) else 'LAST POST JOB') if post_job
+                       ('POST JOB MAYBE STUCK' if any(r[1] == 'running' and STUCK in r[2] for r in rows) else
+                        'POST JOB RUNNING' if any(r[1] == 'running' for r in rows) else 'LAST POST JOB') if post_job
                        else 'PROGRESS OF THE WORKING FOLDER')
                 title = 'Step %d of %d  ·  %s' % (cur + 1, len(use), pretty_stage(use[cur][0]))
             if running and st['clock'].headline():
                 tag, title = 'RUNNING IN THIS WINDOW', st['clock'].headline()
             sub = st['clock_text'] or (use[cur][2] if rows and cur is not None else '')
-            cv.create_text(0, 14, text=tag, font=(FAM, 10, 'bold'), fill=theme.ACC, anchor='w')
+            cv.create_text(0, 14, text=tag, font=(FAM, 10, 'bold'), fill=theme.BAD if 'STUCK' in tag else theme.ACC,
+                           anchor='w')
             cv.create_text(0, 46, text=title, font=(FAM, 18, 'bold'), fill=HEAD, anchor='w', width=w - 170)
             cv.create_text(0, 74, text=sub, font=(FAM, 12), fill=GRAY, anchor='nw', width=w - 170)
             r, cx, cy = 48, w - 70, 66
@@ -893,7 +896,8 @@ def main(work=None):
                     cv.create_text(bx, y, text={'done': 'done', 'not started': 'waiting', 'skipped': 'skipped'}.get(
                         state, state), font=(FAM, 11), anchor='w',
                         fill=theme.OK if state == 'done' else theme.BAD if state in ('failed', 'stopped') else GRAY)
-                cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=GRAY, anchor='e', width=max(120, w - bx - 300))
+                cv.create_text(w - 4, y, text=detail, font=(FAM, 10), fill=theme.BAD if STUCK in detail else GRAY,
+                               anchor='e', width=max(120, w - bx - 300))
             if int(cv.cget('height')) != y + 30:
                 cv.configure(height=y + 30)
                 from .setup_gui import refit

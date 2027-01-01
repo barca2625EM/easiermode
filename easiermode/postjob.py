@@ -13,6 +13,10 @@ job of its own. Progress is counted from the output folders at the time of askin
 A running command writes a heartbeat ('beat') into its step every BEAT_S seconds. On the same computer the
 process id says whether it still runs; for a command on another computer (a Slurm node) a heartbeat older than
 LOST_S means it is gone (killed by Slurm or out of memory, node down), so the card does not say running forever.
+With each heartbeat it also notes the newest time any log was written ('active': the run's own easiermode_*.log,
+which gets the tools' live output, and the tool logs in LOG_DIRS; one listing of those few folders per heartbeat).
+A process that still runs but has written nothing for STALL_S is shown as running with a warning: it may hang
+(seen 2026-12-31: IceCream prediction alive for hours with empty logs).
 """
 
 import json
@@ -26,6 +30,11 @@ ENV = 'EASIERMODE_POST_JOB'
 KINDS = ('post', 'destripe', 'level')
 BEAT_S = 60          # heartbeat of a running command
 LOST_S = 5 * 60      # no heartbeat for this long: the command on another computer is gone
+try:                 # running, but no log written for this long: maybe stuck (EASIERMODE_STALL_MIN minutes)
+    STALL_S = max(1.0, float(os.environ.get('EASIERMODE_STALL_MIN') or 30)) * 60
+except ValueError:
+    STALL_S = 30 * 60
+LOG_DIRS = ('', 'cryocare', 'icecream', 'icecream_cc')     # folders (in the work folder) with the logs of a run
 _beats = {}          # step number -> threading.Event that stops its heartbeat
 
 
@@ -83,9 +92,28 @@ def begin(work, kind, info):
     return i
 
 
+def last_log_time(work):
+    """Newest modification time of the .log files in LOG_DIRS (0 if none). Never raises."""
+    t = 0.0
+    for d in LOG_DIRS:
+        try:
+            with os.scandir(os.path.join(work, d)) as it:
+                for e in it:
+                    if e.name.endswith('.log'):
+                        try:
+                            t = max(t, e.stat().st_mtime)
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+    return t
+
+
 def _beat(work, i, ev):
-    """Every BEAT_S seconds until ev is set: the step's 'beat' = now (only while it is this process's step)."""
+    """Every BEAT_S seconds until ev is set: the step's 'beat' = now and 'active' = newest log time (only while it
+    is this process's step)."""
     while not ev.wait(BEAT_S):
+        active = last_log_time(work)
         job = read(work)
         if not job or not 0 <= i < len(job['steps']):
             return
@@ -93,7 +121,17 @@ def _beat(work, i, ev):
         if s.get('pid') != os.getpid() or s.get('ended') is not None or ev.is_set():
             return
         s['beat'] = time.time()
+        if active:
+            s['active'] = active
         _write(work, job)
+
+
+def quiet_min(step, now=None):
+    """Minutes since the running step last wrote a log (counted from its start before the first heartbeat), or
+    None while that is under STALL_S."""
+    last = max(float(step.get('active') or 0), float(step.get('started') or 0))
+    q = (now or time.time()) - last
+    return int(q // 60) if last and q >= STALL_S else None
 
 
 def end(work, i, code):
@@ -171,6 +209,10 @@ def rows(cfg, work):
                 first = False
                 if live:
                     state = 'running'
+                    q = quiet_min(s)
+                    if q is not None:
+                        detail = '%s (no new log output for %d min: maybe stuck; look at its log, Stop and run ' \
+                                 'it again if nothing moves)' % (detail, q)
                 elif code not in (None, 0):
                     state = 'stopped' if code in (130, 143) else 'failed'
                     detail = '%s (exit code %s)' % (detail, code)
